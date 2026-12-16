@@ -18,7 +18,8 @@ const sw = self as unknown as {
 
 // The build replaces `self.__WB_MANIFEST` (that exact text) with every file of the app.
 const files = (self as unknown as { __WB_MANIFEST?: { url: string; revision: string | null }[] }).__WB_MANIFEST ?? []
-const urls = files.map((f) => new URL(f.url, sw.location.origin).href)
+// addAll() rejects duplicate URLs (the build lists icons and the manifest twice), which would fail the whole install.
+const urls = [...new Set(files.map((f) => new URL(f.url, sw.location.origin).href))]
 // One cache per build: any changed file gives a new name, and activate drops the old one.
 const hash = [...JSON.stringify(files)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 0)
 const CACHE = `peek-${(hash >>> 0).toString(36)}`
@@ -35,7 +36,7 @@ sw.addEventListener('activate', (e) =>
 
 // Pages: network first (always the newest build), the cached shell when offline or the network is too slow.
 // Built files: from the cache. Everything else (Firebase, photos) goes straight to the network.
-const shell = () => caches.match(new URL('/index.html', sw.location.origin).href, { cacheName: CACHE })
+const shell = () => caches.match(new URL('/index.html', sw.location.origin).href, { cacheName: CACHE, ignoreVary: true })
 sw.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET' || new URL(req.url).origin !== sw.location.origin) return
@@ -45,7 +46,7 @@ sw.addEventListener('fetch', (e) => {
     e.respondWith(Promise.race([fetch(req), slow]).then((r) => r ?? fetch(req), async () => (await shell()) ?? Response.error()))
     return
   }
-  if (urls.includes(req.url)) e.respondWith(caches.match(req, { cacheName: CACHE }).then((r) => r ?? fetch(req)))
+  if (urls.includes(req.url)) e.respondWith(caches.match(req, { cacheName: CACHE, ignoreVary: true }).then((r) => r ?? fetch(req)))
 })
 
 // FCM data message: { data: { title, body, url, tag } }. Always show something: iOS drops
