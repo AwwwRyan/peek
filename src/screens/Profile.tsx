@@ -22,7 +22,7 @@ export default function Profile() {
     try {
       // Same path every time, so add a version param to bust the cached image.
       const url = await uploadAvatar(user.uid, b)
-      await updateDoc(doc(db, 'users', user.uid), { photoURL: `${url}&v=${Date.now()}` })
+      await updateDoc(doc(db, 'profiles', user.uid), { photoURL: `${url}&v=${Date.now()}` })
     } finally {
       setSaving(false)
     }

@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import AvatarCapture from '../components/AvatarCapture'
 import { btnPink, errorText, input, label } from '../components/ui'
-import { createProfile, INVITER_KEY, uidForUsername, uploadAvatar, USERNAME_RE } from '../data/users'
+import { createProfile, uploadAvatar, USERNAME_RE } from '../data/users'
 import { auth, db } from '../lib/firebase'
 
 type Check = 'idle' | 'checking' | 'free' | 'taken' | 'invalid'
@@ -20,7 +20,6 @@ const checkText: Record<Check, string> = {
 export default function Onboarding() {
   const { user } = useSession()
   const nav = useNavigate()
-  const storedInviter = localStorage.getItem(INVITER_KEY) ?? ''
   const [photo, setPhoto] = useState<Blob | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
@@ -28,7 +27,6 @@ export default function Onboarding() {
   const [username, setUsername] = useState('')
   const [check, setCheck] = useState<Check>('idle')
   const [bio, setBio] = useState('')
-  const [inviter, setInviter] = useState(storedInviter)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -64,29 +62,15 @@ export default function Onboarding() {
     setBusy(true)
     setError('')
     try {
-      const inviterName = inviter.trim().replace(/^@/, '').toLowerCase()
-      let inviterUid: string | null = null
-      if (inviterName) {
-        inviterUid = await uidForUsername(inviterName)
-        if (!inviterUid || inviterUid === user.uid) throw new Error('inviter')
-      }
       const photoURL = photo ? await uploadAvatar(user.uid, photo) : null
-      await createProfile(user.uid, { displayName: displayName.trim(), username, bio: bio.trim(), photoURL }, inviterUid)
-      localStorage.removeItem(INVITER_KEY)
+      await createProfile(user.uid, { displayName: displayName.trim(), username, bio: bio.trim(), photoURL })
       nav('/', { replace: true })
-    } catch (err) {
-      if ((err as Error).message === 'inviter') {
-        // A dead invite link must not lock onboarding: drop it so the "Who invited you?" field shows.
-        localStorage.removeItem(INVITER_KEY)
-        setError(`No one on Peek has the username @${inviter.replace(/^@/, '')}.`)
-      } else {
-        const taken = (await getDoc(doc(db, 'usernames', username)).catch(() => null))?.exists()
-        if (taken) {
-          setError('Someone just grabbed that username. Pick another.')
-          setCheck('taken')
-        } else if (!inviter.trim()) setError('Peek is invite-only. Enter the @username of the friend who invited you.')
-        else setError('Couldn’t create your profile. Try again?')
-      }
+    } catch {
+      const taken = (await getDoc(doc(db, 'usernames', username)).catch(() => null))?.exists()
+      if (taken) {
+        setError('Someone just grabbed that username. Pick another.')
+        setCheck('taken')
+      } else setError('Couldn’t create your profile. Try again?')
     } finally {
       setBusy(false)
     }
@@ -97,7 +81,7 @@ export default function Onboarding() {
     <main style={{ minHeight: '100dvh', boxSizing: 'border-box', background: '#FFFBEF', padding: '28px 20px 32px' }}>
       <h1 style={{ margin: 0, fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 800, fontSize: 40, letterSpacing: -1.5, lineHeight: 1 }}>make it yours.</h1>
       <p style={{ margin: '8px 0 22px', fontSize: 15, color: '#5A5A5A' }}>
-        {storedInviter ? <>You were invited by <strong style={{ color: '#1A1A1A' }}>@{storedInviter}</strong>.</> : 'Set up your profile so your friends recognise you.'}
+        Set up your profile so your friends recognise you.
       </p>
 
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -134,13 +118,6 @@ export default function Onboarding() {
           <textarea id="bio" maxLength={120} rows={2} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="professional overthinker, part-time runner" style={{ ...input, height: 'auto', padding: 12, resize: 'none' }} />
           <p aria-hidden="true" style={{ margin: '4px 0 0', fontSize: 12, color: '#5A5A5A', textAlign: 'right' }}>{bio.length}/120</p>
         </div>
-
-        {!storedInviter && (
-          <div>
-            <label htmlFor="inviter" style={label}>Who invited you?</label>
-            <input id="inviter" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="@friend" value={inviter} onChange={(e) => setInviter(e.target.value)} style={input} />
-          </div>
-        )}
 
         {error && <p role="alert" style={errorText}>{error}</p>}
         <button type="submit" disabled={!ok} style={{ ...btnPink, opacity: ok ? 1 : 0.55, marginTop: 4 }}>{busy ? 'Setting up…' : 'Let’s go'}</button>

@@ -2,15 +2,12 @@ import { Fragment, useState } from 'react'
 import { signOut } from 'firebase/auth'
 import { Link } from 'react-router-dom'
 import { auth } from '../lib/firebase'
-import { useSession } from '../app/session'
 
 export default function Settings() {
-  const { profile } = useSession()
   const [on, setOn] = useState<Record<string, boolean>>({ posts: true, requests: true, reacts: true, close: false })
   const you = [
     { title: 'Edit profile', sub: 'Photo, name, username, bio', color: '#FFB3CC', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0' },
     { title: 'Close friends', sub: '5 people', color: '#5BD08A', icon: 'M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z' },
-    { title: 'Invite link', sub: `${location.host}/i/${profile?.username ?? ''}`, color: '#8FD3FF', icon: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1' },
   ]
   const toggles = [
     ['posts', 'A friend posts a Peek'],
@@ -64,13 +61,9 @@ export default function Settings() {
 
   <h2 style={{margin: "0 0 8px", fontSize: "13px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.06em"}}>Privacy</h2>
   <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", marginBottom: "20px"}}>
-    <div style={{display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px", borderBottom: "2px solid #EFE8D6"}}>
+    <div style={{display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px"}}>
       <span style={{flex: "1", fontSize: "15px"}}>Show location by default</span>
       <span style={{fontSize: "13px", fontWeight: "700"}}>Area only</span>
-    </div>
-    <div style={{display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px"}}>
-      <span style={{flex: "1", fontSize: "15px"}}>Who can send me requests</span>
-      <span style={{fontSize: "13px", fontWeight: "700"}}>Friends of friends</span>
     </div>
   </div>
 

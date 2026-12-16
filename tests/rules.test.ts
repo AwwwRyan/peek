@@ -1,26 +1,32 @@
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
-import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, query, where, serverTimestamp, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore'
+import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, limit, orderBy, query, where, serverTimestamp, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore'
 import { deleteObject, getMetadata, ref, uploadBytes } from 'firebase/storage'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
 let env: RulesTestEnvironment
-const FOUNDER = 'founder'
-const settings = { notifyPosts: true, notifyRequests: true, notifyReactions: true, closeOnly: false, locationDefault: false, requestsFrom: 'link' }
-const profile = (username: string, invitedBy: string | null, extra: object = {}) => ({
-  displayName: 'Riya', username, bio: '', photoURL: null, city: null, settings,
-  stats: { peeks: 0, streak: 0, lastPeekDate: null }, invitedBy, createdAt: serverTimestamp(), ...extra,
-})
+const A = 'a0' // an existing member, @aryan
+const settings = { notifyPosts: true, notifyRequests: true, notifyReactions: true, closeOnly: false, locationDefault: false }
+const card = (username: string, extra: object = {}) => ({ displayName: 'Riya', username, bio: '', photoURL: null, createdAt: serverTimestamp(), ...extra })
+const priv = (extra: object = {}) => ({ city: null, settings, stats: { peeks: 0, streak: 0, lastPeekDate: null }, createdAt: serverTimestamp(), ...extra })
 const as = (uid: string, email = `${uid}@x.com`) => env.authenticatedContext(uid, { email, email_verified: true }).firestore() as unknown as Firestore
 
-/** The onboarding batch, as the app sends it. */
-function onboard(db: Firestore, uid: string, username: string, inviter: string | null, extra: object = {}) {
+/** The profile-setup batch, as the app sends it. */
+function onboard(db: Firestore, uid: string, username: string, x: { card?: object; priv?: object } = {}) {
   const b = writeBatch(db)
   b.set(doc(db, 'usernames', username), { uid })
-  b.set(doc(db, 'users', uid), profile(username, inviter, extra))
-  if (inviter) b.set(doc(db, 'friendRequests', `${uid}_${inviter}`), { from: uid, to: inviter, status: 'pending', createdAt: serverTimestamp() })
+  b.set(doc(db, 'profiles', uid), card(username, x.card))
+  b.set(doc(db, 'users', uid), priv(x.priv))
   return b.commit()
 }
+const member = (uid: string, username: string) =>
+  env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), `usernames/${username}`), { uid })
+    await setDoc(doc(c.firestore(), `profiles/${uid}`), { ...card(username), createdAt: new Date() })
+    await setDoc(doc(c.firestore(), `users/${uid}`), { ...priv(), createdAt: new Date() })
+  })
+const request = (db: Firestore, from: string, to: string, extra: object = {}) =>
+  setDoc(doc(db, `friendRequests/${from}_${to}`), { from, to, status: 'pending', createdAt: serverTimestamp(), ...extra })
 
 beforeAll(async () => {
   env = await initializeTestEnvironment({
@@ -32,86 +38,91 @@ beforeAll(async () => {
 afterAll(() => env.cleanup())
 beforeEach(async () => {
   await env.clearFirestore()
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore()
-    await setDoc(doc(db, 'config/app'), { founderEmails: ['founder@x.com'] })
-    await setDoc(doc(db, 'usernames/aryan'), { uid: FOUNDER })
-    await setDoc(doc(db, 'users', FOUNDER), { ...profile('aryan', null), createdAt: new Date() })
-  })
+  await member(A, 'aryan')
 })
 
-describe('onboarding', () => {
-  it('founder can join without an invite', async () => {
-    await env.clearFirestore()
-    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'config/app'), { founderEmails: ['founder@x.com'] }))
-    await assertSucceeds(onboard(as(FOUNDER), FOUNDER, 'aryan', null))
-  })
-  it('non-founder cannot join without an invite', () => assertFails(onboard(as('u1'), 'u1', 'riya', null)))
-  it('founder email must be verified', () =>
-    assertFails(onboard(env.authenticatedContext('f2', { email: 'founder@x.com', email_verified: false }).firestore() as unknown as Firestore, 'f2', 'f2', null)))
-  it('invited user can join with request to inviter', () => assertSucceeds(onboard(as('u1'), 'u1', 'riya', FOUNDER)))
-  it('cannot claim an invite from a non-member', () => assertFails(onboard(as('u1'), 'u1', 'riya', 'ghost')))
-  it('cannot skip the friend request', async () => {
+describe('profile setup', () => {
+  it('anyone signed in can set up a profile, no invite needed', () => assertSucceeds(onboard(as('u1'), 'u1', 'riya')))
+  it('email must be verified (Google and email link always are)', () =>
+    assertFails(onboard(env.authenticatedContext('u1', { email: 'u1@x.com', email_verified: false }).firestore() as unknown as Firestore, 'u1', 'riya')))
+  it('needs all three: username, public card and private doc', async () => {
     const db = as('u1')
     const b = writeBatch(db)
     b.set(doc(db, 'usernames', 'riya'), { uid: 'u1' })
-    b.set(doc(db, 'users', 'u1'), profile('riya', FOUNDER))
-    await assertFails(b.commit())
+    b.set(doc(db, 'profiles/u1'), card('riya'))
+    await assertFails(b.commit()) // no private doc
+    const b2 = writeBatch(db)
+    b2.set(doc(db, 'profiles/u1'), card('riya'))
+    b2.set(doc(db, 'users/u1'), priv())
+    await assertFails(b2.commit()) // username not claimed
   })
-  it('cannot take a used username', () => assertFails(onboard(as('u1'), 'u1', 'aryan', FOUNDER)))
+  it('cannot take a used username', () => assertFails(onboard(as('u1'), 'u1', 'aryan')))
   it('rejects bad usernames', async () => {
-    await assertFails(onboard(as('u1'), 'u1', 'Riya', FOUNDER))
-    await assertFails(onboard(as('u1'), 'u1', 'ri', FOUNDER))
-    await assertFails(onboard(as('u1'), 'u1', 'a'.repeat(21), FOUNDER))
+    await assertFails(onboard(as('u1'), 'u1', 'Riya'))
+    await assertFails(onboard(as('u1'), 'u1', 'ri'))
+    await assertFails(onboard(as('u1'), 'u1', 'a'.repeat(21)))
   })
   it('cannot fake stats or add fields', async () => {
-    await assertFails(onboard(as('u1'), 'u1', 'riya', FOUNDER, { stats: { peeks: 99, streak: 99, lastPeekDate: null } }))
-    await assertFails(onboard(as('u1'), 'u1', 'riya', FOUNDER, { isAdmin: true }))
+    await assertFails(onboard(as('u1'), 'u1', 'riya', { priv: { stats: { peeks: 99, streak: 99, lastPeekDate: null } } }))
+    await assertFails(onboard(as('u1'), 'u1', 'riya', { priv: { isAdmin: true } }))
+    await assertFails(onboard(as('u1'), 'u1', 'riya', { card: { city: 'Mumbai' } })) // the public card holds the 4 public fields only
   })
-  it('cannot create a profile for someone else', () => assertFails(onboard(as('u1'), 'u2', 'riya', FOUNDER)))
+  it('cannot create a profile for someone else', () => assertFails(onboard(as('u1'), 'u2', 'riya')))
   it('cannot claim a username for someone else', () => assertFails(setDoc(doc(as('u1'), 'usernames', 'zed'), { uid: 'u2' })))
 })
 
 describe('profiles', () => {
-  beforeEach(() => onboard(as('u1'), 'u1', 'riya', FOUNDER))
-  it('owner can edit name/bio/settings', () => assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { bio: 'hi', 'settings.closeOnly': true })))
-  it('owner cannot change username, stats or inviter', async () => {
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { username: 'other' }))
+  beforeEach(() => onboard(as('u1'), 'u1', 'riya'))
+  it('owner can edit name/bio and settings', async () => {
+    await assertSucceeds(updateDoc(doc(as('u1'), 'profiles/u1'), { bio: 'hi', displayName: 'Riya S' }))
+    await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { 'settings.closeOnly': true, city: 'Pune' }))
+  })
+  it('owner cannot change username or stats', async () => {
+    await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { username: 'other' }))
     await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { 'stats.streak': 50 }))
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { invitedBy: null }))
   })
-  it('cannot edit someone else', () => assertFails(updateDoc(doc(as('u1'), `users/${FOUNDER}`), { bio: 'pwned' })))
-  it('profiles readable by self, friends and request partners only', async () => {
-    await onboard(as('u2'), 'u2', 'kabir', FOUNDER)
-    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `users/u3/friends/u1`), { since: new Date(), close: false }))
-    await assertFails(getDoc(doc(as('u1'), `users/${FOUNDER}`))) // sending a request unlocks nothing
-    await assertSucceeds(getDoc(doc(as(FOUNDER), 'users/u1'))) // recipient of a pending request may look
-    await assertSucceeds(getDoc(doc(as('u3'), 'users/u1'))) // friend
-    await assertFails(getDoc(doc(as('u2'), 'users/u1'))) // fellow member, no link: the hole this closes
-    await assertFails(getDoc(doc(as('stranger'), `users/${FOUNDER}`)))
-    await assertSucceeds(getDoc(doc(as('stranger'), 'users/stranger')))
+  it('cannot edit someone else', async () => {
+    await assertFails(updateDoc(doc(as('u1'), `profiles/${A}`), { bio: 'pwned' }))
+    await assertFails(updateDoc(doc(as('u1'), `users/${A}`), { city: 'x' }))
   })
-  it('nobody can list all users', () => assertFails(getDocs(collection(as('u1'), 'users'))))
+  it('members read any public card; signed-in non-members only their own', async () => {
+    await assertSucceeds(getDoc(doc(as('u1'), `profiles/${A}`)))
+    await assertFails(getDoc(doc(as('stranger'), `profiles/${A}`)))
+    await assertSucceeds(getDoc(doc(as('stranger'), 'profiles/stranger')))
+  })
+  it('city, settings and stats are private, even from friends', async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), `users/u1/friends/${A}`), { since: new Date(), close: false })
+      await setDoc(doc(c.firestore(), `users/${A}/friends/u1`), { since: new Date(), close: false })
+    })
+    await assertSucceeds(getDoc(doc(as('u1'), 'users/u1')))
+    await assertFails(getDoc(doc(as('u1'), `users/${A}`)))
+    await assertFails(getDocs(query(collection(as('u1'), 'users'), limit(5))))
+  })
+  it('"new on Peek" and username prefix search: members only, small pages only', async () => {
+    const recent = (db: Firestore, n: number) => getDocs(query(collection(db, 'profiles'), orderBy('createdAt', 'desc'), limit(n)))
+    const prefix = (db: Firestore, p: string) => getDocs(query(collection(db, 'profiles'), where('username', '>=', p), where('username', '<', p + '\uf8ff'), orderBy('username'), limit(10)))
+    await assertSucceeds(recent(as('u1'), 11))
+    await assertFails(recent(as('u1'), 21))
+    await assertFails(getDocs(collection(as('u1'), 'profiles'))) // no limit: no dumping everyone
+    await assertFails(recent(as('stranger'), 11))
+    const r = await assertSucceeds(prefix(as('u1'), 'ar'))
+    if (r.docs.map((d) => d.id).join() !== A) throw new Error('prefix search should find @aryan only')
+  })
   it('photoURL must be this project’s own avatar file', async () => {
     const base = 'https://firebasestorage.googleapis.com/v0/b/peek-b0d6c.firebasestorage.app/o/avatars%2F'
-    await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&v=1` }))
-    await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: null }))
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: 'https://evil.example/pixel.gif' }))
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&x=https://evil.example` }))
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u2.webp?alt=media` }))
-    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: 'https://firebasestorage.googleapis.com/v0/b/evil-bucket/o/avatars%2Fu1.webp?alt=media' }))
+    await assertSucceeds(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&v=1` }))
+    await assertSucceeds(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: null }))
+    await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: 'https://evil.example/pixel.gif' }))
+    await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&x=https://evil.example` }))
+    await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: `${base}u2.webp?alt=media` }))
+    await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { photoURL: 'https://firebasestorage.googleapis.com/v0/b/evil-bucket/o/avatars%2Fu1.webp?alt=media' }))
   })
   it('signed-out users can read nothing', () => assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'usernames/aryan'))))
   it('friends list is owner-only', async () => {
     await assertSucceeds(getCountFromServer(collection(as('u1'), 'users/u1/friends')))
-    await assertFails(getCountFromServer(collection(as('u1'), `users/${FOUNDER}/friends`)))
-  })
-  it('config is private', () => assertFails(getDoc(doc(as(FOUNDER, 'founder@x.com'), 'config/app'))))
-  it('friend requests: only from yourself, only to members', async () => {
-    const db = as('u1')
-    await assertFails(setDoc(doc(db, `friendRequests/u2_${FOUNDER}`), { from: 'u2', to: FOUNDER, status: 'pending', createdAt: serverTimestamp() }))
-    await assertFails(setDoc(doc(db, 'friendRequests/u1_ghost'), { from: 'u1', to: 'ghost', status: 'pending', createdAt: serverTimestamp() }))
-    await assertFails(setDoc(doc(db, `friendRequests/u1_${FOUNDER}`), { from: 'u1', to: FOUNDER, status: 'accepted', createdAt: serverTimestamp() }))
+    await assertFails(getCountFromServer(collection(as('u1'), `users/${A}/friends`)))
+    await assertFails(getDoc(doc(as('u1'), `users/${A}/friends/u1`)))
   })
 })
 
@@ -130,15 +141,12 @@ describe('storage: avatars', () => {
 })
 
 describe('friends', () => {
-  // founder ← u1 (invited, pending); u2 and u3 are members with no links yet.
   const befriend = (a: string, b: string) =>
     env.withSecurityRulesDisabled(async (c) => {
       const db = c.firestore()
       await setDoc(doc(db, `users/${a}/friends/${b}`), { since: new Date(), close: false })
       await setDoc(doc(db, `users/${b}/friends/${a}`), { since: new Date(), close: false })
     })
-  const request = (db: Firestore, from: string, to: string, via?: string) =>
-    setDoc(doc(db, `friendRequests/${from}_${to}`), { from, to, status: 'pending', createdAt: serverTimestamp(), ...(via ? { via } : {}) })
   const acceptBatch = (db: Firestore, me: string, from: string) => {
     const b = writeBatch(db)
     b.set(doc(db, `users/${me}/friends/${from}`), { since: serverTimestamp(), close: false })
@@ -146,30 +154,34 @@ describe('friends', () => {
     b.delete(doc(db, `friendRequests/${from}_${me}`))
     return b.commit()
   }
-  const setRequestsFrom = (uid: string, v: string) =>
-    env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), `users/${uid}`), { 'settings.requestsFrom': v }))
 
+  // Members u1, u2, u3; u1 has asked A.
   beforeEach(async () => {
-    await onboard(as('u1'), 'u1', 'riya', FOUNDER)
-    await env.withSecurityRulesDisabled(async (c) => {
-      for (const [uid, name] of [['u2', 'kabir'], ['u3', 'meera']]) await setDoc(doc(c.firestore(), `users/${uid}`), { ...profile(name, FOUNDER), createdAt: new Date() })
-    })
+    await member('u1', 'riya')
+    await member('u2', 'kabir')
+    await member('u3', 'meera')
+    await request(as('u1'), 'u1', A)
   })
 
-  it('recipient accepts: both entries + request removed in one batch', async () => {
-    await assertSucceeds(acceptBatch(as(FOUNDER), FOUNDER, 'u1'))
-    await assertSucceeds(getDoc(doc(as('u1'), `users/${FOUNDER}`))) // now friends
+  it('any member can ask any other member', () => assertSucceeds(request(as('u2'), 'u2', 'u3')))
+  it('requests: only from yourself, only to members, only pending, no extra fields', async () => {
+    await assertFails(request(as('u2'), 'u3', A))
+    await assertFails(request(as('u2'), 'u2', 'ghost'))
+    await assertFails(setDoc(doc(as('u2'), 'friendRequests/u2_u3'), { from: 'u2', to: 'u3', status: 'accepted', createdAt: serverTimestamp() }))
+    await assertFails(request(as('u2'), 'u2', 'u3', { via: A }))
   })
-  it('sender cannot accept their own request', () => assertFails(acceptBatch(as('u1'), 'u1', FOUNDER)))
+  it('someone without a profile cannot send requests', () => assertFails(request(as('stranger'), 'stranger', A)))
+  it('recipient accepts: both entries + request removed in one batch', () => assertSucceeds(acceptBatch(as(A), A, 'u1')))
+  it('sender cannot accept their own request', () => assertFails(acceptBatch(as('u1'), 'u1', A)))
   it('accept must consume the request and write both sides', async () => {
-    const db = as(FOUNDER)
+    const db = as(A)
     const b = writeBatch(db)
-    b.set(doc(db, `users/${FOUNDER}/friends/u1`), { since: serverTimestamp(), close: false })
-    b.set(doc(db, `users/u1/friends/${FOUNDER}`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/u1/friends/${A}`), { since: serverTimestamp(), close: false })
     await assertFails(b.commit()) // request not deleted
     const b2 = writeBatch(db)
-    b2.set(doc(db, `users/${FOUNDER}/friends/u1`), { since: serverTimestamp(), close: false })
-    b2.delete(doc(db, `friendRequests/u1_${FOUNDER}`))
+    b2.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp(), close: false })
+    b2.delete(doc(db, `friendRequests/u1_${A}`))
     await assertFails(b2.commit()) // only one side
   })
   it('cannot befriend someone without a request', async () => {
@@ -179,52 +191,25 @@ describe('friends', () => {
     b.set(doc(db, 'users/u3/friends/u2'), { since: serverTimestamp(), close: false })
     await assertFails(b.commit())
   })
-  it("'link' setting: any member can request", () => assertSucceeds(request(as('u2'), 'u2', 'u3')))
-  it('a named mutual friend is always verified, even when not needed', () => assertFails(request(as('u2'), 'u2', 'u3', FOUNDER)))
-  it("'fof' setting: needs a real mutual friend", async () => {
-    await setRequestsFrom('u3', 'fof')
-    await assertFails(request(as('u2'), 'u2', 'u3'))
-    await assertFails(request(as('u2'), 'u2', 'u3', FOUNDER)) // founder isn't friends with either yet
-    await befriend(FOUNDER, 'u2')
-    await befriend(FOUNDER, 'u3')
-    await assertSucceeds(request(as('u2'), 'u2', 'u3', FOUNDER))
-  })
-  it('friends can check single entries of each other’s lists, not list them; strangers neither', async () => {
-    await befriend('u2', 'u3')
-    await assertSucceeds(getDoc(doc(as('u2'), 'users/u3/friends/u1')))
-    await assertFails(getDocs(collection(as('u2'), 'users/u3/friends')))
-    await assertFails(getDoc(doc(as('u1'), 'users/u3/friends/u2')))
-  })
   it('no request to an existing friend, to yourself, or back to someone who asked you', async () => {
     await befriend('u2', 'u3')
     await assertFails(request(as('u2'), 'u2', 'u3'))
     await assertFails(request(as('u2'), 'u2', 'u2'))
-    await assertFails(request(as(FOUNDER), FOUNDER, 'u1')) // u1 already asked founder
+    await assertFails(request(as(A), A, 'u1')) // u1 already asked A: accept instead
   })
-  it('decline sticks: sender cannot resend or revive it', async () => {
-    await assertFails(updateDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`), { status: 'declined' })) // only the recipient
-    await assertSucceeds(updateDoc(doc(as(FOUNDER), `friendRequests/u1_${FOUNDER}`), { status: 'declined' }))
-    await assertFails(request(as('u1'), 'u1', FOUNDER))
-    await assertFails(deleteDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`)))
-    await assertFails(updateDoc(doc(as(FOUNDER), `friendRequests/u1_${FOUNDER}`), { status: 'pending' }))
-    await assertFails(getDoc(doc(as(FOUNDER), 'users/u1'))) // declined no longer unlocks the profile
-    await assertSucceeds(request(as(FOUNDER), FOUNDER, 'u1')) // founder may still reach out later
+  it('decline removes the request, and the sender may ask again', async () => {
+    await assertFails(deleteDoc(doc(as('u2'), `friendRequests/u1_${A}`))) // not yours
+    await assertFails(updateDoc(doc(as(A), `friendRequests/u1_${A}`), { status: 'declined' })) // no status games
+    await assertSucceeds(deleteDoc(doc(as(A), `friendRequests/u1_${A}`)))
+    await assertSucceeds(request(as('u1'), 'u1', A))
+    await assertFails(request(as('u1'), 'u1', A)) // but only one waiting at a time
   })
-  it('onboarding cannot smuggle extra requests past a fof setting', async () => {
-    await setRequestsFrom('u3', 'fof')
-    const db = as('u9')
-    const b = writeBatch(db)
-    b.set(doc(db, 'usernames', 'newbie'), { uid: 'u9' })
-    b.set(doc(db, 'users', 'u9'), profile('newbie', FOUNDER))
-    b.set(doc(db, `friendRequests/u9_${FOUNDER}`), { from: 'u9', to: FOUNDER, status: 'pending', createdAt: serverTimestamp() })
-    b.set(doc(db, 'friendRequests/u9_u3'), { from: 'u9', to: 'u3', status: 'pending', createdAt: serverTimestamp() })
-    await assertFails(b.commit())
-    await assertSucceeds(onboard(as('u9'), 'u9', 'newbie', FOUNDER)) // same thing without the extra request is fine
-  })
-  it('sender can cancel while pending', () => assertSucceeds(deleteDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`))))
-  it('incoming-requests query is yours only', async () => {
-    await assertSucceeds(getDocs(query(collection(as(FOUNDER), 'friendRequests'), where('to', '==', FOUNDER), where('status', '==', 'pending'))))
-    await assertFails(getDocs(query(collection(as('u2'), 'friendRequests'), where('to', '==', FOUNDER))))
+  it('sender can cancel while pending', () => assertSucceeds(deleteDoc(doc(as('u1'), `friendRequests/u1_${A}`))))
+  it('incoming and sent-request queries are yours only', async () => {
+    await assertSucceeds(getDocs(query(collection(as(A), 'friendRequests'), where('to', '==', A), where('status', '==', 'pending'))))
+    await assertSucceeds(getDocs(query(collection(as('u1'), 'friendRequests'), where('from', '==', 'u1'))))
+    await assertFails(getDocs(query(collection(as('u2'), 'friendRequests'), where('to', '==', A))))
+    await assertFails(getDocs(query(collection(as('u2'), 'friendRequests'), where('from', '==', 'u1'))))
   })
 })
 

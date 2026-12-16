@@ -25,7 +25,7 @@ function AuthButtons() {
     setBusy(true)
     setError('')
     try {
-      // No email or invite state in the URL: the docs warn that enables session injection.
+      // No email in the URL: the docs warn that enables session injection.
       await sendSignInLinkToEmail(auth, email, { url: `${location.origin}/finish-signin`, handleCodeInApp: true })
       localStorage.setItem(EMAIL_KEY, email)
       setMode('sent')
@@ -65,7 +65,7 @@ function AuthButtons() {
         </div>
       )}
       {error && <p role="alert" style={errorText}>{error}</p>}
-      <p style={{margin: "6px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Invite-only — ask a friend for their link.</p>
+      <p style={{margin: "6px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Sign in and set up your profile.</p>
     </div>
   )
 }

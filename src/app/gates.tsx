@@ -1,5 +1,4 @@
-import { Navigate, Outlet, useParams } from 'react-router-dom'
-import { INVITER_KEY, USERNAME_RE } from '../data/users'
+import { Navigate, Outlet } from 'react-router-dom'
 import { useSession } from './session'
 
 function Splash() {
@@ -36,13 +35,3 @@ export function RequireGuest() {
   return <Outlet />
 }
 
-/** /i/:username — members go straight to adding them; new people keep it for onboarding. */
-export function Invite() {
-  const { profile, loading } = useSession()
-  const raw = useParams().username?.toLowerCase() ?? ''
-  const name = USERNAME_RE.test(raw) ? raw : ''
-  if (loading) return <Splash />
-  if (profile) return <Navigate to={name && name !== profile.username ? `/friends?add=${name}` : '/friends'} replace />
-  if (name) localStorage.setItem(INVITER_KEY, name)
-  return <Navigate to="/" replace />
-}

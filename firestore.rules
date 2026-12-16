@@ -8,63 +8,69 @@ service cloud.firestore {
       return exists(doc('friendRequests/' + from + '_' + to)) && get(doc('friendRequests/' + from + '_' + to)).data.status == 'pending';
     }
     function validUsername(u) { return u is string && u.matches('^[a-z0-9_]{3,20}$'); }
+    // Signed in and finished profile setup.
+    function isMember() { return signedIn() && exists(doc('profiles/' + me())); }
 
-    // Bootstrap: config/app { founderEmails: [...] } is set by hand in the console; clients can't read or write it.
-    match /config/{id} { allow read, write: if false; }
+    // Public card: the only things other members ever see about you.
+    match /profiles/{uid} {
+      allow get: if signedIn() && (uid == me() || isMember());
+      // Small pages only: "new on Peek" and username prefix search.
+      allow list: if isMember() && request.query.limit <= 20;
 
-    match /users/{uid} {
-      // Only yourself, friends, or someone whose pending request you received. Sending a request
-      // unlocks nothing: anyone who knows a username can send one.
-      allow get: if signedIn() && (uid == me()
-        || exists(doc('users/' + me() + '/friends/' + uid))
-        || pendingRequest(uid, me()));
-
-      // Only this project's own avatar file for this user, so a profile can't make friends' browsers load an outside URL.
+      // Only this project's own avatar file for this user, so a profile can't make other browsers load an outside URL.
       function validPhotoURL(u) {
         return u is string && u.size() <= 1000
           && u.matches('^(https://firebasestorage\\.googleapis\\.com|http://127\\.0\\.0\\.1:9199)/v0/b/peek-b0d6c\\.firebasestorage\\.app/o/avatars%2F' + uid + '\\.(webp|jpg)\\?alt=media&token=[A-Za-z0-9-]+(&v=[0-9]+)?$');
       }
-      function validProfile(d) {
+      function validCard(d) {
         return d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 40
           && validUsername(d.username)
           && d.bio is string && d.bio.size() <= 120
-          && (d.photoURL == null || validPhotoURL(d.photoURL))
-          && (d.city == null || (d.city is string && d.city.size() <= 40))
-          && d.settings is map
-          && d.settings.keys().hasOnly(['notifyPosts', 'notifyRequests', 'notifyReactions', 'closeOnly', 'locationDefault', 'requestsFrom'])
-          && d.settings.notifyPosts is bool && d.settings.notifyRequests is bool
-          && d.settings.notifyReactions is bool && d.settings.closeOnly is bool
-          && d.settings.locationDefault is bool
-          && d.settings.requestsFrom in ['link', 'fof'];
-      }
-      function invitedBy(d) {
-        // Invite-only: the same batch must create a pending request to an existing member.
-        return d.invitedBy is string && d.invitedBy != uid
-          && exists(doc('users/' + d.invitedBy))
-          && existsAfter(doc('friendRequests/' + uid + '_' + d.invitedBy));
-      }
-      function isFounder() {
-        return request.auth.token.email_verified == true
-          && request.auth.token.email in get(doc('config/app')).data.founderEmails;
+          && (d.photoURL == null || validPhotoURL(d.photoURL));
       }
 
-      allow create: if uid == me()
-        && request.resource.data.keys().hasOnly(['displayName', 'username', 'bio', 'photoURL', 'city', 'settings', 'stats', 'invitedBy', 'createdAt'])
-        && validProfile(request.resource.data)
+      // Anyone signed in with a verified email (Google or email link) can set up a profile.
+      allow create: if signedIn() && uid == me()
+        && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['displayName', 'username', 'bio', 'photoURL', 'createdAt'])
+        && validCard(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && getAfter(doc('usernames/' + request.resource.data.username)).data.uid == uid
+        && existsAfter(doc('users/' + uid));
+
+      allow update: if signedIn() && uid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'bio', 'photoURL'])
+        && validCard(request.resource.data);
+    }
+
+    // Private: city, settings, stats. Owner only.
+    match /users/{uid} {
+      allow read: if signedIn() && uid == me();
+
+      function validPrivate(d) {
+        return (d.city == null || (d.city is string && d.city.size() <= 40))
+          && d.settings is map
+          && d.settings.keys().hasOnly(['notifyPosts', 'notifyRequests', 'notifyReactions', 'closeOnly', 'locationDefault'])
+          && d.settings.notifyPosts is bool && d.settings.notifyRequests is bool
+          && d.settings.notifyReactions is bool && d.settings.closeOnly is bool
+          && d.settings.locationDefault is bool;
+      }
+
+      // Created in the same batch as the public card.
+      allow create: if signedIn() && uid == me()
+        && request.resource.data.keys().hasOnly(['city', 'settings', 'stats', 'createdAt'])
+        && validPrivate(request.resource.data)
         && request.resource.data.createdAt == request.time
         // Stats are owned by Cloud Functions after this.
         && request.resource.data.stats == { 'peeks': 0, 'streak': 0, 'lastPeekDate': null }
-        && getAfter(doc('usernames/' + request.resource.data.username)).data.uid == uid
-        && (invitedBy(request.resource.data) || (request.resource.data.invitedBy == null && isFounder()));
+        && existsAfter(doc('profiles/' + uid));
 
-      allow update: if uid == me()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'bio', 'photoURL', 'city', 'settings'])
-        && validProfile(request.resource.data);
+      allow update: if signedIn() && uid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['city', 'settings'])
+        && validPrivate(request.resource.data);
 
       match /friends/{friendUid} {
-        // Your list is yours; a friend may check single entries (to find a mutual friend), never list it.
-        allow list: if uid == me();
-        allow get: if uid == me() || exists(doc('users/' + uid + '/friends/' + me()));
+        allow read: if signedIn() && uid == me();
 
         // Accepting: in one batch, the recipient writes both entries and deletes the request.
         // `other` is whichever side is not me; their pending request to me must exist now and be gone after.
@@ -84,7 +90,7 @@ service cloud.firestore {
       allow create: if validUsername(username)
         && request.resource.data.keys().hasOnly(['uid'])
         && request.resource.data.uid == me()
-        && getAfter(doc('users/' + me())).data.username == username;
+        && getAfter(doc('profiles/' + me())).data.username == username;
     }
 
     match /peeks/{peekId} {
@@ -109,36 +115,22 @@ service cloud.firestore {
 
     match /friendRequests/{id} {
       allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me());
-      // Accept deletes (same batch as the friend entries); the sender may cancel while pending.
-      allow delete: if signedIn() && resource.data.status == 'pending'
-        && (resource.data.to == me() || resource.data.from == me());
-      // Decline keeps the doc as 'declined', so the sender can't simply send it again.
-      allow update: if signedIn() && resource.data.to == me() && resource.data.status == 'pending'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status == 'declined';
+      // Accept and decline both delete it (accept in the same batch as the friend entries); the sender may cancel.
+      // Once it's gone the sender may ask again.
+      allow delete: if signedIn() && (resource.data.to == me() || resource.data.from == me());
 
+      // Any member can ask any other member.
       function to() { return request.resource.data.to; }
-      function via() { return request.resource.data.get('via', null); }
-      allow create: if signedIn() && id == me() + '_' + to()
-        && request.resource.data.keys().hasOnly(['from', 'to', 'status', 'createdAt', 'via'])
+      allow create: if isMember() && id == me() + '_' + to()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'status', 'createdAt'])
         && request.resource.data.from == me()
         && to() is string && to() != me()
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
-        && existsAfter(doc('users/' + me()))
-        && exists(doc('users/' + to()))
+        && exists(doc('profiles/' + to()))
         && !exists(doc('users/' + me() + '/friends/' + to()))
         // They already asked you: accept theirs instead.
-        && !pendingRequest(to(), me())
-        // A named mutual friend is always verified (the recipient sees it as "Friend of @x").
-        && (via() == null || (via() is string && exists(doc('users/' + via() + '/friends/' + me())) && exists(doc('users/' + via() + '/friends/' + to()))))
-        && (
-          // New user finishing onboarding: only the request to their inviter rides along with the profile write.
-          (!exists(doc('users/' + me())) && getAfter(doc('users/' + me())).data.invitedBy == to())
-          || get(doc('users/' + to())).data.settings.requestsFrom == 'link'
-          // 'fof': allowed when a (verified, above) mutual friend is named.
-          || via() != null
-        );
+        && !pendingRequest(to(), me());
     }
   }
 }

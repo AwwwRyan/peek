@@ -10,7 +10,7 @@ import Settings from '../screens/Settings'
 import SignIn from '../screens/SignIn'
 import FinishSignIn from '../screens/FinishSignIn'
 import Onboarding from '../screens/Onboarding'
-import { Invite, RequireGuest, RequireMember, RequireNewUser } from './gates'
+import { RequireGuest, RequireMember, RequireNewUser } from './gates'
 
 const ease = [0.34, 1.56, 0.64, 1] as const
 
@@ -40,7 +40,6 @@ export default function App() {
   return (
     <div className="mx-auto min-h-dvh max-w-[430px]">
       <Routes>
-        <Route path="/i/:username" element={<Invite />} />
         <Route path="/finish-signin" element={<FinishSignIn />} />
         <Route element={<RequireGuest />}>
           <Route path="/signin" element={<SignIn />} />
