@@ -127,18 +127,16 @@ export default function Camera() {
         big.current!.srcObject = s
         await playing(big.current!)
         if (flash && next === 'environment') await setTorch(s, true)
-        // Show the new camera live. For the selfie, count down so there's time to pose.
+        // Show the second camera live and count down, whichever camera it is, so there's time to frame it.
         setFirstUrl(URL.createObjectURL(shots[bigFacing]!))
         setSecondFacing(next)
         setWhiteout(false)
-        if (next === 'user') {
-          for (let n = 3; n > 0; n--) {
-            setCount(n)
-            await new Promise((r) => setTimeout(r, 1000))
-            if (g !== gen.current) return // closed or restarted meanwhile
-          }
-          setCount(0)
-        } else await new Promise((r) => setTimeout(r, 250)) // let exposure settle
+        for (let n = 3; n > 0; n--) {
+          setCount(n)
+          await new Promise((r) => setTimeout(r, 1000))
+          if (g !== gen.current) return // closed or restarted meanwhile
+        }
+        setCount(0)
         shots[next] = await grab(big.current!, false)
         await setTorch(s, false)
       }
@@ -209,7 +207,7 @@ export default function Camera() {
             <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 104 140"><circle cx="52" cy="62" r="28" fill="#FFD9B8" stroke="#1A1A1A" strokeWidth="3"></circle><circle cx="42" cy="58" r="3.5" fill="#1A1A1A"></circle><circle cx="62" cy="58" r="3.5" fill="#1A1A1A"></circle><path d="M40 72 Q52 84 64 72" fill="none" stroke="#1A1A1A" strokeWidth="3" strokeLinecap="round"></path><path d="M14 140 Q52 100 90 140" fill="#3D5AFE" stroke="#1A1A1A" strokeWidth="3"></path></svg>
           )}
         </button>
-        {count > 0 && <p role="status" aria-live="assertive" style={{ position: 'absolute', inset: 0, margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 800, fontSize: 120, color: '#FFE14D', textShadow: '0 4px 0 #1A1A1A', pointerEvents: 'none' }}><span aria-label={`Selfie in ${count}`}>{count}</span></p>}
+        {count > 0 && <p role="status" aria-live="assertive" style={{ position: 'absolute', inset: 0, margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 800, fontSize: 120, color: '#FFE14D', textShadow: '0 4px 0 #1A1A1A', pointerEvents: 'none' }}><span aria-label={`Photo in ${count}`}>{count}</span></p>}
         {mode === 'loading' && <p role="status" style={{ position: 'absolute', inset: 0, margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>Opening cameras…</p>}
         <button type="button" onClick={() => setZoom(zoom === 1 ? 2 : 1)} aria-label={`Zoom, currently ${zoom}×`} style={{ position: 'absolute', left: '50%', bottom: 16, transform: 'translateX(-50%)', minWidth: 48, height: 44, padding: '0 14px', borderRadius: 999, background: 'rgba(26,26,26,0.75)', color: '#FFFFFF', border: '2px solid #FFFFFF', fontWeight: 700, fontSize: 13 }}>{zoom}×</button>
       </div>
