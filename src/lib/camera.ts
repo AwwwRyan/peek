@@ -17,6 +17,28 @@ export async function openCamera(facingMode: 'user' | 'environment'): Promise<Me
   }
 }
 
+export type CameraState = 'granted' | 'prompt' | 'denied' | 'unsupported'
+
+/** Current camera permission. Safari can't tell us ahead of time, so it reads as 'prompt' (asking is still safe). */
+export async function cameraState(): Promise<CameraState> {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'unsupported'
+  try {
+    return (await navigator.permissions.query({ name: 'camera' as PermissionName })).state
+  } catch {
+    return 'prompt'
+  }
+}
+
+/** Shows the browser's camera prompt, then lets go of the camera at once. Returns the resulting state. */
+export async function askCamera(): Promise<CameraState> {
+  try {
+    stopStream(await openCamera('user'))
+    return 'granted'
+  } catch (p) {
+    return p === 'denied' ? 'denied' : p === 'https' ? 'unsupported' : cameraState()
+  }
+}
+
 export const stopStream = (s: MediaStream | null) => s?.getTracks().forEach((t) => t.stop())
 
 export const problemText: Record<CameraProblem, string> = {

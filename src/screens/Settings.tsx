@@ -8,6 +8,7 @@ import Skeleton from '../components/Skeleton'
 import Switch from '../components/Switch'
 import { updateSetting, type Settings as SettingsT } from '../data/users'
 import { auth } from '../lib/firebase'
+import { askCamera, cameraState, type CameraState } from '../lib/camera'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 
 const h2: React.CSSProperties = { margin: '0 0 8px', fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }
@@ -48,6 +49,18 @@ export default function Settings() {
     }
   }
 
+  // Camera on *this device*: the browser only asks once, so give people a button and a way out when it's blocked.
+  const [cam, setCam] = useState<CameraState | null>(null)
+  const [camBusy, setCamBusy] = useState(false)
+  useEffect(() => {
+    cameraState().then(setCam, () => setCam('unsupported'))
+  }, [])
+  const allowCamera = async () => {
+    setCamBusy(true)
+    setCam(await askCamera())
+    setCamBusy(false)
+  }
+
   // Firestore shows the change at once and undoes it if the write is refused.
   const set = (key: keyof SettingsT, value: boolean) => {
     setError('')
@@ -73,6 +86,13 @@ export default function Settings() {
     'home-screen': (<><span style={{ flex: 1 }}>On iPhone, notifications work once Peek is on your Home Screen.</span><button type="button" onClick={() => setInstallOpen(true)} style={smallBtn}>How</button></>),
     // Without the push key (see .env.example) nothing is supported yet; say that instead of blaming the browser.
     unsupported: import.meta.env.VITE_FIREBASE_VAPID_KEY ? 'This browser can’t show notifications.' : 'Notifications aren’t set up yet.',
+  }
+
+  const camera: Record<CameraState, React.ReactNode> = {
+    granted: 'The camera is on for this device.',
+    prompt: (<><span style={{ flex: 1 }}>The camera is off on this device.</span><button type="button" onClick={allowCamera} disabled={camBusy} style={smallBtn}>{camBusy ? 'Asking…' : 'Turn on'}</button></>),
+    denied: 'The camera is blocked for Peek in this browser. Tap the lock icon next to the address, set Camera to Allow, then reload.',
+    unsupported: 'The camera needs a secure (https) connection and a browser that supports it.',
   }
 
   return (
@@ -108,6 +128,13 @@ export default function Settings() {
         <Switch on={s[key]} label={title} onChange={(v) => set(key, v)} />
       </div>
     ))}
+  </div>
+
+  <h2 style={h2}>Camera</h2>
+  <div style={box}>
+    <div aria-live="polite" style={{ ...row(true), background: '#FFF6CC', fontSize: 13, fontWeight: 700, lineHeight: 1.4, padding: '10px 14px' }}>
+      {cam === null ? <Skeleton w="70%" h={12} /> : camera[cam]}
+    </div>
   </div>
 
   <h2 style={h2}>Privacy</h2>
