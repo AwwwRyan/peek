@@ -4,23 +4,25 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
     function doc(p) { return path('/databases/' + database + '/documents/' + p); }
+    function pendingRequest(from, to) {
+      return exists(doc('friendRequests/' + from + '_' + to)) && get(doc('friendRequests/' + from + '_' + to)).data.status == 'pending';
+    }
     function validUsername(u) { return u is string && u.matches('^[a-z0-9_]{3,20}$'); }
 
     // Bootstrap: config/app { founderEmails: [...] } is set by hand in the console; clients can't read or write it.
     match /config/{id} { allow read, write: if false; }
 
     match /users/{uid} {
-      // Only yourself, friends, or someone you have a request with. Being a member alone is not enough:
-      // anyone who knows one username can become a member.
+      // Only yourself, friends, or someone whose pending request you received. Sending a request
+      // unlocks nothing: anyone who knows a username can send one.
       allow get: if signedIn() && (uid == me()
         || exists(doc('users/' + me() + '/friends/' + uid))
-        || exists(doc('friendRequests/' + me() + '_' + uid))
-        || exists(doc('friendRequests/' + uid + '_' + me())));
+        || pendingRequest(uid, me()));
 
       // Only this project's own avatar file for this user, so a profile can't make friends' browsers load an outside URL.
       function validPhotoURL(u) {
         return u is string && u.size() <= 1000
-          && u.matches('^(https://firebasestorage\\.googleapis\\.com|http://127\\.0\\.0\\.1:9199)/v0/b/peek-b0d6c\\.firebasestorage\\.app/o/avatars%2F' + uid + '\\.(webp|jpg)\\?.*');
+          && u.matches('^(https://firebasestorage\\.googleapis\\.com|http://127\\.0\\.0\\.1:9199)/v0/b/peek-b0d6c\\.firebasestorage\\.app/o/avatars%2F' + uid + '\\.(webp|jpg)\\?alt=media&token=[A-Za-z0-9-]+(&v=[0-9]+)?$');
       }
       function validProfile(d) {
         return d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 40
@@ -59,9 +61,21 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'bio', 'photoURL', 'city', 'settings'])
         && validProfile(request.resource.data);
 
-      // Writes come in phase c (accepting requests).
       match /friends/{friendUid} {
-        allow read: if uid == me();
+        // Your list is yours; a friend may check single entries (to find a mutual friend), never list it.
+        allow list: if uid == me();
+        allow get: if uid == me() || exists(doc('users/' + uid + '/friends/' + me()));
+
+        // Accepting: in one batch, the recipient writes both entries and deletes the request.
+        // `other` is whichever side is not me; their pending request to me must exist now and be gone after.
+        function other() { return uid == me() ? friendUid : uid; }
+        allow create: if signedIn() && (uid == me() || friendUid == me()) && uid != friendUid
+          && request.resource.data.keys().hasOnly(['since', 'close'])
+          && request.resource.data.since == request.time
+          && request.resource.data.close == false
+          && pendingRequest(other(), me())
+          && !existsAfter(doc('friendRequests/' + other() + '_' + me()))
+          && existsAfter(doc('users/' + friendUid + '/friends/' + uid));
       }
     }
 
@@ -74,15 +88,35 @@ service cloud.firestore {
     }
 
     match /friendRequests/{id} {
-      allow get: if signedIn() && (resource.data.from == me() || resource.data.to == me());
-      allow create: if id == me() + '_' + request.resource.data.to
-        && request.resource.data.keys().hasOnly(['from', 'to', 'status', 'createdAt'])
+      allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+      // Accept deletes (same batch as the friend entries); the sender may cancel while pending.
+      allow delete: if signedIn() && resource.data.status == 'pending'
+        && (resource.data.to == me() || resource.data.from == me());
+      // Decline keeps the doc as 'declined', so the sender can't simply send it again.
+      allow update: if signedIn() && resource.data.to == me() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'declined';
+
+      function to() { return request.resource.data.to; }
+      function via() { return request.resource.data.get('via', null); }
+      allow create: if signedIn() && id == me() + '_' + to()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'status', 'createdAt', 'via'])
         && request.resource.data.from == me()
-        && request.resource.data.to != me()
+        && to() is string && to() != me()
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
         && existsAfter(doc('users/' + me()))
-        && exists(doc('users/' + request.resource.data.to));
+        && exists(doc('users/' + to()))
+        && !exists(doc('users/' + me() + '/friends/' + to()))
+        // They already asked you: accept theirs instead.
+        && !pendingRequest(to(), me())
+        && (
+          // New user finishing onboarding: only the request to their inviter rides along with the profile write.
+          (!exists(doc('users/' + me())) && getAfter(doc('users/' + me())).data.invitedBy == to())
+          || get(doc('users/' + to())).data.settings.requestsFrom == 'link'
+          // 'fof': the sender names a mutual friend, and the rules check both friendships.
+          || (via() is string && exists(doc('users/' + via() + '/friends/' + me())) && exists(doc('users/' + via() + '/friends/' + to())))
+        );
     }
   }
 }

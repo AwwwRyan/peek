@@ -2,13 +2,15 @@ import { Fragment, useState } from 'react'
 import { signOut } from 'firebase/auth'
 import { Link } from 'react-router-dom'
 import { auth } from '../lib/firebase'
+import { useSession } from '../app/session'
 
 export default function Settings() {
+  const { profile } = useSession()
   const [on, setOn] = useState<Record<string, boolean>>({ posts: true, requests: true, reacts: true, close: false })
   const you = [
     { title: 'Edit profile', sub: 'Photo, name, username, bio', color: '#FFB3CC', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0' },
     { title: 'Close friends', sub: '5 people', color: '#5BD08A', icon: 'M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z' },
-    { title: 'Invite link', sub: 'peek.aryansrivastava.dev/i/aryan', color: '#8FD3FF', icon: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1' },
+    { title: 'Invite link', sub: `${location.host}/i/${profile?.username ?? ''}`, color: '#8FD3FF', icon: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1' },
   ]
   const toggles = [
     ['posts', 'A friend posts a Peek'],

@@ -1,6 +1,6 @@
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
-import { collection, doc, getCountFromServer, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore'
-import { ref, uploadBytes } from 'firebase/storage'
+import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, query, where, serverTimestamp, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore'
+import { getMetadata, ref, uploadBytes } from 'firebase/storage'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
@@ -84,8 +84,8 @@ describe('profiles', () => {
   it('profiles readable by self, friends and request partners only', async () => {
     await onboard(as('u2'), 'u2', 'kabir', FOUNDER)
     await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `users/u3/friends/u1`), { since: new Date(), close: false }))
-    await assertSucceeds(getDoc(doc(as('u1'), `users/${FOUNDER}`))) // u1 → founder request
-    await assertSucceeds(getDoc(doc(as(FOUNDER), 'users/u1'))) // founder ← u1 request
+    await assertFails(getDoc(doc(as('u1'), `users/${FOUNDER}`))) // sending a request unlocks nothing
+    await assertSucceeds(getDoc(doc(as(FOUNDER), 'users/u1'))) // recipient of a pending request may look
     await assertSucceeds(getDoc(doc(as('u3'), 'users/u1'))) // friend
     await assertFails(getDoc(doc(as('u2'), 'users/u1'))) // fellow member, no link: the hole this closes
     await assertFails(getDoc(doc(as('stranger'), `users/${FOUNDER}`)))
@@ -97,6 +97,7 @@ describe('profiles', () => {
     await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&v=1` }))
     await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: null }))
     await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: 'https://evil.example/pixel.gif' }))
+    await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u1.webp?alt=media&token=abc&x=https://evil.example` }))
     await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: `${base}u2.webp?alt=media` }))
     await assertFails(updateDoc(doc(as('u1'), 'users/u1'), { photoURL: 'https://firebasestorage.googleapis.com/v0/b/evil-bucket/o/avatars%2Fu1.webp?alt=media' }))
   })
@@ -117,8 +118,111 @@ describe('profiles', () => {
 describe('storage: avatars', () => {
   const img = (n = 10) => new Uint8Array(n)
   const st = (uid: string) => env.authenticatedContext(uid).storage()
+  it('only the owner can read an avatar file directly', async () => {
+    await env.withSecurityRulesDisabled((c) => uploadBytes(ref(c.storage(), 'avatars/u1.webp'), img(), { contentType: 'image/webp' }).then(() => undefined))
+    await assertSucceeds(getMetadata(ref(st('u1'), 'avatars/u1.webp')))
+    await assertFails(getMetadata(ref(st('u2'), 'avatars/u1.webp')))
+  })
   it('owner can upload own avatar', () => assertSucceeds(uploadBytes(ref(st('u1'), 'avatars/u1.webp'), img(), { contentType: 'image/webp' })))
   it('cannot upload someone else’s', () => assertFails(uploadBytes(ref(st('u1'), 'avatars/u2.webp'), img(), { contentType: 'image/webp' })))
   it('images only', () => assertFails(uploadBytes(ref(st('u1'), 'avatars/u1.webp'), img(), { contentType: 'text/html' })))
   it('under 2MB', () => assertFails(uploadBytes(ref(st('u1'), 'avatars/u1.webp'), img(2 * 1024 * 1024 + 1), { contentType: 'image/webp' })))
+})
+
+describe('friends', () => {
+  // founder ← u1 (invited, pending); u2 and u3 are members with no links yet.
+  const befriend = (a: string, b: string) =>
+    env.withSecurityRulesDisabled(async (c) => {
+      const db = c.firestore()
+      await setDoc(doc(db, `users/${a}/friends/${b}`), { since: new Date(), close: false })
+      await setDoc(doc(db, `users/${b}/friends/${a}`), { since: new Date(), close: false })
+    })
+  const request = (db: Firestore, from: string, to: string, via?: string) =>
+    setDoc(doc(db, `friendRequests/${from}_${to}`), { from, to, status: 'pending', createdAt: serverTimestamp(), ...(via ? { via } : {}) })
+  const acceptBatch = (db: Firestore, me: string, from: string) => {
+    const b = writeBatch(db)
+    b.set(doc(db, `users/${me}/friends/${from}`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/${from}/friends/${me}`), { since: serverTimestamp(), close: false })
+    b.delete(doc(db, `friendRequests/${from}_${me}`))
+    return b.commit()
+  }
+  const setRequestsFrom = (uid: string, v: string) =>
+    env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), `users/${uid}`), { 'settings.requestsFrom': v }))
+
+  beforeEach(async () => {
+    await onboard(as('u1'), 'u1', 'riya', FOUNDER)
+    await env.withSecurityRulesDisabled(async (c) => {
+      for (const [uid, name] of [['u2', 'kabir'], ['u3', 'meera']]) await setDoc(doc(c.firestore(), `users/${uid}`), { ...profile(name, FOUNDER), createdAt: new Date() })
+    })
+  })
+
+  it('recipient accepts: both entries + request removed in one batch', async () => {
+    await assertSucceeds(acceptBatch(as(FOUNDER), FOUNDER, 'u1'))
+    await assertSucceeds(getDoc(doc(as('u1'), `users/${FOUNDER}`))) // now friends
+  })
+  it('sender cannot accept their own request', () => assertFails(acceptBatch(as('u1'), 'u1', FOUNDER)))
+  it('accept must consume the request and write both sides', async () => {
+    const db = as(FOUNDER)
+    const b = writeBatch(db)
+    b.set(doc(db, `users/${FOUNDER}/friends/u1`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/u1/friends/${FOUNDER}`), { since: serverTimestamp(), close: false })
+    await assertFails(b.commit()) // request not deleted
+    const b2 = writeBatch(db)
+    b2.set(doc(db, `users/${FOUNDER}/friends/u1`), { since: serverTimestamp(), close: false })
+    b2.delete(doc(db, `friendRequests/u1_${FOUNDER}`))
+    await assertFails(b2.commit()) // only one side
+  })
+  it('cannot befriend someone without a request', async () => {
+    const db = as('u2')
+    const b = writeBatch(db)
+    b.set(doc(db, 'users/u2/friends/u3'), { since: serverTimestamp(), close: false })
+    b.set(doc(db, 'users/u3/friends/u2'), { since: serverTimestamp(), close: false })
+    await assertFails(b.commit())
+  })
+  it("'link' setting: any member can request", () => assertSucceeds(request(as('u2'), 'u2', 'u3')))
+  it("'fof' setting: needs a real mutual friend", async () => {
+    await setRequestsFrom('u3', 'fof')
+    await assertFails(request(as('u2'), 'u2', 'u3'))
+    await assertFails(request(as('u2'), 'u2', 'u3', FOUNDER)) // founder isn't friends with either yet
+    await befriend(FOUNDER, 'u2')
+    await befriend(FOUNDER, 'u3')
+    await assertSucceeds(request(as('u2'), 'u2', 'u3', FOUNDER))
+  })
+  it('friends can check single entries of each other’s lists, not list them; strangers neither', async () => {
+    await befriend('u2', 'u3')
+    await assertSucceeds(getDoc(doc(as('u2'), 'users/u3/friends/u1')))
+    await assertFails(getDocs(collection(as('u2'), 'users/u3/friends')))
+    await assertFails(getDoc(doc(as('u1'), 'users/u3/friends/u2')))
+  })
+  it('no request to an existing friend, to yourself, or back to someone who asked you', async () => {
+    await befriend('u2', 'u3')
+    await assertFails(request(as('u2'), 'u2', 'u3'))
+    await assertFails(request(as('u2'), 'u2', 'u2'))
+    await assertFails(request(as(FOUNDER), FOUNDER, 'u1')) // u1 already asked founder
+  })
+  it('decline sticks: sender cannot resend or revive it', async () => {
+    await assertFails(updateDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`), { status: 'declined' })) // only the recipient
+    await assertSucceeds(updateDoc(doc(as(FOUNDER), `friendRequests/u1_${FOUNDER}`), { status: 'declined' }))
+    await assertFails(request(as('u1'), 'u1', FOUNDER))
+    await assertFails(deleteDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`)))
+    await assertFails(updateDoc(doc(as(FOUNDER), `friendRequests/u1_${FOUNDER}`), { status: 'pending' }))
+    await assertFails(getDoc(doc(as(FOUNDER), 'users/u1'))) // declined no longer unlocks the profile
+    await assertSucceeds(request(as(FOUNDER), FOUNDER, 'u1')) // founder may still reach out later
+  })
+  it('onboarding cannot smuggle extra requests past a fof setting', async () => {
+    await setRequestsFrom('u3', 'fof')
+    const db = as('u9')
+    const b = writeBatch(db)
+    b.set(doc(db, 'usernames', 'newbie'), { uid: 'u9' })
+    b.set(doc(db, 'users', 'u9'), profile('newbie', FOUNDER))
+    b.set(doc(db, `friendRequests/u9_${FOUNDER}`), { from: 'u9', to: FOUNDER, status: 'pending', createdAt: serverTimestamp() })
+    b.set(doc(db, 'friendRequests/u9_u3'), { from: 'u9', to: 'u3', status: 'pending', createdAt: serverTimestamp() })
+    await assertFails(b.commit())
+    await assertSucceeds(onboard(as('u9'), 'u9', 'newbie', FOUNDER)) // same thing without the extra request is fine
+  })
+  it('sender can cancel while pending', () => assertSucceeds(deleteDoc(doc(as('u1'), `friendRequests/u1_${FOUNDER}`))))
+  it('incoming-requests query is yours only', async () => {
+    await assertSucceeds(getDocs(query(collection(as(FOUNDER), 'friendRequests'), where('to', '==', FOUNDER), where('status', '==', 'pending'))))
+    await assertFails(getDocs(query(collection(as('u2'), 'friendRequests'), where('to', '==', FOUNDER))))
+  })
 })

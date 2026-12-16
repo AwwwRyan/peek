@@ -1,6 +1,7 @@
 import { onAuthStateChanged, type User } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { createContext, useContext, useEffect, useState } from 'react'
+import { clearProfileCache } from '../data/friends'
 import type { Profile } from '../data/users'
 import { auth, db } from '../lib/firebase'
 
@@ -14,6 +15,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     let unsubProfile = () => {}
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       unsubProfile()
+      clearProfileCache()
       if (!user) return set({ user: null, profile: null, loading: false })
       set({ user, profile: null, loading: true })
       // One listener on the user's own doc, so the app reacts as soon as onboarding writes it.

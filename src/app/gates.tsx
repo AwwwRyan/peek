@@ -36,9 +36,13 @@ export function RequireGuest() {
   return <Outlet />
 }
 
-/** /i/:username — remember who invited this device, then continue through the normal gates. */
+/** /i/:username — members go straight to adding them; new people keep it for onboarding. */
 export function Invite() {
-  const name = useParams().username?.toLowerCase() ?? ''
-  if (USERNAME_RE.test(name)) localStorage.setItem(INVITER_KEY, name)
+  const { profile, loading } = useSession()
+  const raw = useParams().username?.toLowerCase() ?? ''
+  const name = USERNAME_RE.test(raw) ? raw : ''
+  if (loading) return <Splash />
+  if (profile) return <Navigate to={name && name !== profile.username ? `/friends?add=${name}` : '/friends'} replace />
+  if (name) localStorage.setItem(INVITER_KEY, name)
   return <Navigate to="/" replace />
 }
