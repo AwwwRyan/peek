@@ -41,3 +41,8 @@ html, body { overscroll-behavior-y: contain; }
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
+
+/* Extra copy that only fits on taller phones (keeps small screens from scrolling). */
+@media (max-height: 700px) {
+  .hide-short { display: none; }
+}

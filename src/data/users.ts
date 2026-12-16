@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, limit, orderBy, query, serverTimestamp, where, writeBatch, type Timestamp } from 'firebase/firestore'
+import { collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch, type Timestamp } from 'firebase/firestore'
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage'
 import { db, storage } from '../lib/firebase'
 
@@ -6,7 +6,6 @@ export type Settings = {
   notifyPosts: boolean
   notifyRequests: boolean
   notifyReactions: boolean
-  closeOnly: boolean
   locationDefault: boolean
 }
 /** profiles/{uid}: the public card, the only thing other members can read. */
@@ -35,6 +34,17 @@ export async function uploadAvatar(uid: string, blob: Blob): Promise<string> {
   return getDownloadURL(r)
 }
 
+/** New profile photo. Same file path every time, so a version param busts cached copies. */
+export async function setAvatar(uid: string, blob: Blob) {
+  const url = await uploadAvatar(uid, blob)
+  await updateDoc(doc(db, 'profiles', uid), { photoURL: `${url}&v=${Date.now()}` })
+}
+
+/** Name and bio. The username is fixed once claimed. */
+export const updateCard = (uid: string, p: { displayName: string; bio: string }) => updateDoc(doc(db, 'profiles', uid), p)
+
+export const updateSetting = (uid: string, key: keyof Settings, value: boolean) => updateDoc(doc(db, 'users', uid), { [`settings.${key}`]: value })
+
 /** One atomic batch: username claim + public card + private doc (the rules require all three together). */
 export async function createProfile(uid: string, p: { displayName: string; username: string; bio: string; photoURL: string | null }) {
   const b = writeBatch(db)
@@ -42,7 +52,7 @@ export async function createProfile(uid: string, p: { displayName: string; usern
   b.set(doc(db, 'profiles', uid), { ...p, createdAt: serverTimestamp() })
   b.set(doc(db, 'users', uid), {
     city: null,
-    settings: { notifyPosts: true, notifyRequests: true, notifyReactions: true, closeOnly: false, locationDefault: false },
+    settings: { notifyPosts: true, notifyRequests: true, notifyReactions: true, locationDefault: false },
     stats: { peeks: 0, streak: 0, lastPeekDate: null },
     createdAt: serverTimestamp(),
   })

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
 let env: RulesTestEnvironment
 const A = 'a0' // an existing member, @aryan
-const settings = { notifyPosts: true, notifyRequests: true, notifyReactions: true, closeOnly: false, locationDefault: false }
+const settings = { notifyPosts: true, notifyRequests: true, notifyReactions: true, locationDefault: false }
 const card = (username: string, extra: object = {}) => ({ displayName: 'Riya', username, bio: '', photoURL: null, createdAt: serverTimestamp(), ...extra })
 const priv = (extra: object = {}) => ({ city: null, settings, stats: { peeks: 0, streak: 0, lastPeekDate: null }, createdAt: serverTimestamp(), ...extra })
 const as = (uid: string, email = `${uid}@x.com`) => env.authenticatedContext(uid, { email, email_verified: true }).firestore() as unknown as Firestore
@@ -75,7 +75,7 @@ describe('profiles', () => {
   beforeEach(() => onboard(as('u1'), 'u1', 'riya'))
   it('owner can edit name/bio and settings', async () => {
     await assertSucceeds(updateDoc(doc(as('u1'), 'profiles/u1'), { bio: 'hi', displayName: 'Riya S' }))
-    await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { 'settings.closeOnly': true, city: 'Pune' }))
+    await assertSucceeds(updateDoc(doc(as('u1'), 'users/u1'), { 'settings.locationDefault': true, city: 'Pune' }))
   })
   it('owner cannot change username or stats', async () => {
     await assertFails(updateDoc(doc(as('u1'), 'profiles/u1'), { username: 'other' }))
@@ -92,8 +92,8 @@ describe('profiles', () => {
   })
   it('city, settings and stats are private, even from friends', async () => {
     await env.withSecurityRulesDisabled(async (c) => {
-      await setDoc(doc(c.firestore(), `users/u1/friends/${A}`), { since: new Date(), close: false })
-      await setDoc(doc(c.firestore(), `users/${A}/friends/u1`), { since: new Date(), close: false })
+      await setDoc(doc(c.firestore(), `users/u1/friends/${A}`), { since: new Date() })
+      await setDoc(doc(c.firestore(), `users/${A}/friends/u1`), { since: new Date() })
     })
     await assertSucceeds(getDoc(doc(as('u1'), 'users/u1')))
     await assertFails(getDoc(doc(as('u1'), `users/${A}`)))
@@ -162,13 +162,13 @@ describe('friends', () => {
   const befriend = (a: string, b: string) =>
     env.withSecurityRulesDisabled(async (c) => {
       const db = c.firestore()
-      await setDoc(doc(db, `users/${a}/friends/${b}`), { since: new Date(), close: false })
-      await setDoc(doc(db, `users/${b}/friends/${a}`), { since: new Date(), close: false })
+      await setDoc(doc(db, `users/${a}/friends/${b}`), { since: new Date() })
+      await setDoc(doc(db, `users/${b}/friends/${a}`), { since: new Date() })
     })
   const acceptBatch = (db: Firestore, me: string, from: string) => {
     const b = writeBatch(db)
-    b.set(doc(db, `users/${me}/friends/${from}`), { since: serverTimestamp(), close: false })
-    b.set(doc(db, `users/${from}/friends/${me}`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/${me}/friends/${from}`), { since: serverTimestamp() })
+    b.set(doc(db, `users/${from}/friends/${me}`), { since: serverTimestamp() })
     b.delete(doc(db, `friendRequests/${from}_${me}`))
     return b.commit()
   }
@@ -194,19 +194,19 @@ describe('friends', () => {
   it('accept must consume the request and write both sides', async () => {
     const db = as(A)
     const b = writeBatch(db)
-    b.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp(), close: false })
-    b.set(doc(db, `users/u1/friends/${A}`), { since: serverTimestamp(), close: false })
+    b.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp() })
+    b.set(doc(db, `users/u1/friends/${A}`), { since: serverTimestamp() })
     await assertFails(b.commit()) // request not deleted
     const b2 = writeBatch(db)
-    b2.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp(), close: false })
+    b2.set(doc(db, `users/${A}/friends/u1`), { since: serverTimestamp() })
     b2.delete(doc(db, `friendRequests/u1_${A}`))
     await assertFails(b2.commit()) // only one side
   })
   it('cannot befriend someone without a request', async () => {
     const db = as('u2')
     const b = writeBatch(db)
-    b.set(doc(db, 'users/u2/friends/u3'), { since: serverTimestamp(), close: false })
-    b.set(doc(db, 'users/u3/friends/u2'), { since: serverTimestamp(), close: false })
+    b.set(doc(db, 'users/u2/friends/u3'), { since: serverTimestamp() })
+    b.set(doc(db, 'users/u3/friends/u2'), { since: serverTimestamp() })
     await assertFails(b.commit())
   })
   it('no request to an existing friend, to yourself, or back to someone who asked you', async () => {
@@ -234,7 +234,7 @@ describe('friends', () => {
 describe('peeks', () => {
   const peek = (author: string, id: string, extra: object = {}) => ({
     authorId: author, backPath: `peeks/${author}/${id}/back.webp`, frontPath: `peeks/${author}/${id}/front.webp`,
-    caption: 'first chai', mood: 'cozy', area: 'Bandra', audience: 'all', visibleTo: [author], createdAt: serverTimestamp(), ...extra,
+    caption: 'first chai', mood: 'cozy', area: 'Bandra', audience: 'all', recipients: [], visibleTo: [author], createdAt: serverTimestamp(), ...extra,
   })
   const post = (uid: string, id: string, extra: object = {}) => setDoc(doc(as(uid), `peeks/${id}`), peek(uid, id, extra))
 
@@ -253,6 +253,11 @@ describe('peeks', () => {
     await assertFails(post('u1', 'p5', { area: 'x'.repeat(41) }))
     await assertSucceeds(post('u1', 'p6', { area: null }))
     await assertFails(post('u1', 'p7', { audience: 'everyone' }))
+    await assertFails(post('u1', 'p9', { audience: 'close' })) // no close friends
+    await assertSucceeds(post('u1', 'p10', { audience: 'some', recipients: ['u2'] }))
+    await assertFails(post('u1', 'p11', { audience: 'some', recipients: [] })) // choose someone
+    await assertFails(post('u1', 'p12', { audience: 'all', recipients: ['u2'] })) // all means no list
+    await assertFails(post('u1', 'p13', { audience: 'some', recipients: Array.from({ length: 101 }, (_, i) => 'x' + i) }))
     await assertFails(post('u1', 'p8', { lat: 19.05 }))
   })
   it('no edits or deletes from clients', async () => {

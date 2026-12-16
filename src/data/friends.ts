@@ -3,7 +3,7 @@ import { db } from '../lib/firebase'
 import type { Card } from './users'
 
 export type FriendRequest = { id: string; from: string; to: string }
-export type Friend = { uid: string; close: boolean }
+export type Friend = { uid: string }
 
 const TTL = 5 * 60_000
 const profiles = new Map<string, { at: number; p: Promise<Card | null> }>()
@@ -23,7 +23,7 @@ export const watchIncoming = (me: string, cb: (r: FriendRequest[]) => void, onEr
   onSnapshot(query(collection(db, 'friendRequests'), where('to', '==', me), where('status', '==', 'pending')), (s) => cb(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequest, 'id'>) }))), onError)
 
 export const watchFriends = (me: string, cb: (f: Friend[]) => void, onError?: () => void) =>
-  onSnapshot(collection(db, 'users', me, 'friends'), (s) => cb(s.docs.map((d) => ({ uid: d.id, close: !!d.data().close }))), onError)
+  onSnapshot(collection(db, 'users', me, 'friends'), (s) => cb(s.docs.map((d) => ({ uid: d.id }))), onError)
 
 /** Requests I sent that are still waiting. A declined one is deleted, so you can ask again. */
 export const watchOutgoing = (me: string, cb: (to: string[]) => void) =>
@@ -36,10 +36,10 @@ export const sendRequest = (me: string, to: string) =>
 
 export function accept(me: string, from: string) {
   const b = writeBatch(db)
-  b.set(doc(db, 'users', me, 'friends', from), { since: serverTimestamp(), close: false })
-  b.set(doc(db, 'users', from, 'friends', me), { since: serverTimestamp(), close: false })
+  b.set(doc(db, 'users', me, 'friends', from), { since: serverTimestamp() })
+  b.set(doc(db, 'users', from, 'friends', me), { since: serverTimestamp() })
   b.delete(doc(db, 'friendRequests', `${from}_${me}`))
   return b.commit()
 }
 
-export const decline = (me: string, from: string) => deleteDoc(doc(db, 'friendRequests', `${from}_${me}`))
+export const decline =(me: string, from: string) => deleteDoc(doc(db, 'friendRequests', `${from}_${me}`))

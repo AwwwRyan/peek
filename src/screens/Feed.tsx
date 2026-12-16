@@ -5,20 +5,18 @@ import Avatar from '../components/Avatar'
 import PullToRefresh from '../components/PullToRefresh'
 import PushCard from '../components/PushCard'
 import Skeleton from '../components/Skeleton'
-import { clearProfileCache, profileOf, watchFriends } from '../data/friends'
+import { clearProfileCache, profileOf } from '../data/friends'
 import { peekPage, photoURL, react, reactions, type Cursor, type Peek } from '../data/peeks'
 import type { Card } from '../data/users'
-import { MOOD_FACES } from './Compose'
+import { MOOD_FACES } from '../components/moodFaces'
 
-type Tab = 'today' | 'close' | 'memories'
+type Tab = 'today' | 'memories'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'today', label: 'Today' },
-  { id: 'close', label: 'Close friends' },
   { id: 'memories', label: 'Memories' },
 ]
 const EMPTY: Record<Tab, string> = {
   today: 'Nothing here yet. Add some friends, or take the first Peek.',
-  close: 'No Peeks from close friends yet.',
   memories: 'Your Peeks will show up here.',
 }
 
@@ -150,10 +148,7 @@ export default function Feed() {
   type Kind = 'first' | 'more' | 'refresh'
   const [busy, setBusy] = useState<Kind | null>('first')
   const [failed, setFailed] = useState<Kind | null>(null)
-  const [close, setClose] = useState<Set<string>>(new Set())
   const gen = useRef(0) // ignores pages that arrive after a tab switch
-
-  useEffect(() => watchFriends(me, (f) => setClose(new Set(f.filter((x) => x.close).map((x) => x.uid)))), [me])
 
   const load = useCallback(async (after: Cursor, kind: Kind) => {
     const g = kind === 'more' ? gen.current : ++gen.current
@@ -193,9 +188,6 @@ export default function Feed() {
     return () => io.disconnect()
   }, [next, busy, failed, load])
 
-  // shortcut: "Close friends" filters loaded pages on the client; move to a query if feeds get long.
-  const shown = tab === 'close' ? peeks.filter((p) => close.has(p.authorId)) : peeks
-
   return (
 <PullToRefresh onRefresh={refresh}>
 <div style={{width: "100%", minHeight: "100dvh", boxSizing: "border-box", position: "relative", background: "#FFFBEF", fontFamily: "'DM Sans', sans-serif", color: "#1A1A1A", paddingBottom: "130px"}}>
@@ -234,9 +226,9 @@ export default function Feed() {
         <button type="button" onClick={() => load(null, 'first')} style={{ minHeight: 44, padding: '0 18px', borderRadius: 14, border: '2.5px solid #1A1A1A', background: '#FFFFFF', fontFamily: 'inherit', fontWeight: 700 }}>Try again</button>
       </div>
     ) : (<>
-      {shown.map((p, i) => <PeekCard key={p.id} peek={p} me={me} tilt={i % 2 ? -1 : 1} />)}
+      {peeks.map((p, i) => <PeekCard key={p.id} peek={p} me={me} tilt={i % 2 ? -1 : 1} />)}
 
-      {!busy && !next && shown.length === 0 && (
+      {!busy && !next && peeks.length === 0 && (
         <div style={{ padding: 18, background: '#FFFFFF', border: '2.5px dashed #1A1A1A', borderRadius: 20, fontSize: 15, lineHeight: 1.45 }}>
           <p style={{ margin: '0 0 12px' }}>{EMPTY[tab]}</p>
           <div style={{ display: 'flex', gap: 10 }}>

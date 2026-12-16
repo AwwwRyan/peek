@@ -1,6 +1,6 @@
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore'
-import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging'
 import { app, db } from './firebase'
+import { isIOS, isStandalone } from './install'
 
 const VAPID = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined
 const KEY = 'peek.push' // { uid, token } saved by this device, so sign-out (or the next account) can retire it
@@ -12,32 +12,37 @@ const saved = (): Saved | null => {
     return null
   }
 }
+// Loaded only when push is actually used, to keep it out of the startup bundle.
+const fcm = () => import('firebase/messaging')
 
 /** iPhone/iPad Safari only allows web push for an app added to the Home Screen. */
-export const needsHomeScreen = () =>
-  /iphone|ipad|ipod/i.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone && !matchMedia('(display-mode: standalone)').matches
+export const needsHomeScreen = () => isIOS() && !isStandalone()
 
 export type PushState = 'unsupported' | 'home-screen' | 'default' | 'granted' | 'denied'
 export async function pushState(): Promise<PushState> {
   if (!VAPID) return 'unsupported' // not configured yet (see README)
   if (needsHomeScreen()) return 'home-screen'
-  if (!('Notification' in window) || !('serviceWorker' in navigator) || !(await isSupported().catch(() => false))) return 'unsupported'
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return 'unsupported'
+  if (!(await fcm().then((m) => m.isSupported(), () => false))) return 'unsupported'
   return Notification.permission as PushState
 }
 
-const registerSW = () =>
+/** Our one service worker: offline cache + notifications. Classic script in production, module in dev. */
+export const registerSW = () =>
   navigator.serviceWorker.register(import.meta.env.PROD ? '/sw.js' : '/dev-sw.js?dev-sw', { type: import.meta.env.PROD ? 'classic' : 'module' })
 
 /** This device's current token. Passing our registration also tells the SDK which worker to use for deleteToken. */
 async function currentToken() {
   const reg = await registerSW()
   await navigator.serviceWorker.ready
+  const { getMessaging, getToken } = await fcm()
   return getToken(getMessaging(app), { vapidKey: VAPID, serviceWorkerRegistration: reg })
 }
 
 /** Kills this device's token at FCM, so any account doc still holding it stops receiving (and gets pruned on send). */
 async function retireToken() {
   await currentToken()
+  const { getMessaging, deleteToken } = await fcm()
   await deleteToken(getMessaging(app))
 }
 

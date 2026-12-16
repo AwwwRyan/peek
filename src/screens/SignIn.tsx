@@ -2,6 +2,7 @@ import { GoogleAuthProvider, sendSignInLinkToEmail, signInWithPopup } from 'fire
 import { useState } from 'react'
 import { btnDark, btnLight, errorText, input } from '../components/ui'
 import { auth } from '../lib/firebase'
+import { useFit } from '../lib/useFit'
 
 export const EMAIL_KEY = 'peek.emailForSignIn'
 
@@ -65,16 +66,20 @@ function AuthButtons() {
         </div>
       )}
       {error && <p role="alert" style={errorText}>{error}</p>}
-      <p style={{margin: "6px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Sign in and set up your profile.</p>
+      <p style={{margin: "2px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Sign in and set up your profile.</p>
     </div>
   )
 }
 
 export default function SignIn() {
+  // The collage is drawn 340px tall; it shrinks to the room left after the text and buttons, so nothing scrolls.
+  const { box, scale } = useFit(340)
   return (
-<div style={{width: "100%", minHeight: "100dvh", boxSizing: "border-box", position: "relative", overflow: "hidden", background: "#FFE14D", fontFamily: "'DM Sans', sans-serif", color: "#1A1A1A", padding: "56px 24px 32px", display: "flex", flexDirection: "column"}}>
+<div style={{width: "100%", height: "100dvh", boxSizing: "border-box", position: "relative", overflowX: "hidden", overflowY: "auto", background: "#FFE14D", fontFamily: "'DM Sans', sans-serif", color: "#1A1A1A", padding: "max(20px, env(safe-area-inset-top)) 24px max(20px, env(safe-area-inset-bottom))", display: "flex", flexDirection: "column"}}>
 
-  <div style={{position: "relative", height: "340px"}}>
+  <div ref={box} style={{flex: "1 1 0", minHeight: 0, position: "relative"}}>
+   {/* Anchored to the bottom, so spare height on tall phones sits above the collage. */}
+   {scale > 0 && <div style={{position: "absolute", bottom: 0, left: 0, height: "340px", width: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: "bottom left"}}>
     <div style={{position: "absolute", right: "6px", top: "6px", width: "170px", height: "220px", borderRadius: "22px", background: "#2B2D6B", border: "3px solid #1A1A1A", boxShadow: "5px 5px 0 #1A1A1A", transform: "rotate(8deg)", overflow: "hidden"}}>
       <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 170 220"><circle cx="128" cy="40" r="14" fill="#FFF3C4" stroke="#1A1A1A" strokeWidth="2.5"></circle><path d="M20 30l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#FFE14D"></path><path d="M70 60l1.5 3.5 3.5 1.5-3.5 1.5-1.5 3.5-1.5-3.5-3.5-1.5 3.5-1.5z" fill="#FFE14D"></path><path d="M0 120 Q85 90 170 120" fill="none" stroke="#FFE14D" strokeWidth="2" strokeDasharray="1 9" strokeLinecap="round"></path><circle cx="30" cy="112" r="5" fill="#FFE14D" stroke="#1A1A1A" strokeWidth="2"></circle><circle cx="85" cy="103" r="5" fill="#FF4F8B" stroke="#1A1A1A" strokeWidth="2"></circle><circle cx="140" cy="112" r="5" fill="#8FD3FF" stroke="#1A1A1A" strokeWidth="2"></circle><path d="M0 170 H170 V220 H0 Z" fill="#8B5A2B" stroke="#1A1A1A" strokeWidth="3"></path><path d="M45 168 L55 120 H115 L125 168 Z" fill="#FF8A3D" stroke="#1A1A1A" strokeWidth="3" strokeLinejoin="round"></path><path d="M62 138 Q70 130 78 138 T94 138 T110 138" fill="none" stroke="#FFE14D" strokeWidth="3" strokeLinecap="round"></path><circle cx="72" cy="152" r="4" fill="#FF4F8B" stroke="#1A1A1A" strokeWidth="2"></circle><circle cx="98" cy="150" r="4" fill="#5BD08A" stroke="#1A1A1A" strokeWidth="2"></circle></svg>
       <div style={{position: "absolute", top: "10px", left: "10px", width: "52px", height: "70px", borderRadius: "10px", border: "2.5px solid #1A1A1A", background: "#9EB1FF", overflow: "hidden"}}>
@@ -95,10 +100,11 @@ export default function SignIn() {
     </div>
     <div style={{position: "absolute", left: "22px", top: "308px", padding: "6px 12px", borderRadius: "999px", background: "#FF4F8B", border: "2.5px solid #1A1A1A", fontWeight: "700", fontSize: "12px", transform: "rotate(-5deg)"}}>both cams, one tap</div>
     <svg aria-hidden="true" style={{position: "absolute", left: "0", top: "0"}} width="30" height="30" viewBox="0 0 24 24" fill="#3D5AFE" stroke="#1A1A1A" strokeWidth="2" strokeLinejoin="round"><path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6z"></path></svg>
+   </div>}
   </div>
 
-  <h1 style={{margin: "8px 0 8px", fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "52px", lineHeight: "0.95", letterSpacing: "-2px"}}>peek at<br />your people.</h1>
-  <p style={{margin: "0 0 auto", fontSize: "16px", lineHeight: "1.45", maxWidth: "300px"}}>Snap both cameras whenever something's worth sharing. Add a mood, send it to your people. No filters, no strangers.</p>
+  <h1 style={{margin: "8px 0 8px", fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "clamp(38px, 6.2dvh, 52px)", lineHeight: "0.95", letterSpacing: "-2px"}}>peek at<br />your people.</h1>
+  <p style={{margin: "0 0 16px", fontSize: "16px", lineHeight: "1.4", maxWidth: "300px"}}>Snap both cameras whenever something's worth sharing. Add a mood, send it to your people. No filters, no strangers.</p>
 
   <AuthButtons />
 </div>

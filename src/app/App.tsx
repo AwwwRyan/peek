@@ -1,16 +1,20 @@
-import { AnimatePresence, motion } from 'framer-motion'
+﻿import { AnimatePresence, motion } from 'framer-motion'
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation, useOutlet } from 'react-router-dom'
 import BottomBar from '../components/BottomBar'
-import Camera from '../screens/Camera'
-import Compose from '../screens/Compose'
 import Feed from '../screens/Feed'
 import Friends from '../screens/Friends'
 import Profile from '../screens/Profile'
-import Settings from '../screens/Settings'
-import SignIn from '../screens/SignIn'
-import FinishSignIn from '../screens/FinishSignIn'
-import Onboarding from '../screens/Onboarding'
 import { RequireGuest, RequireMember, RequireNewUser } from './gates'
+
+// The three tabs load with the app; everything else on first visit (then from the offline cache).
+const Camera = lazy(() => import('../screens/Camera'))
+const Compose = lazy(() => import('../screens/Compose'))
+const Settings = lazy(() => import('../screens/Settings'))
+const EditProfile = lazy(() => import('../screens/EditProfile'))
+const SignIn = lazy(() => import('../screens/SignIn'))
+const FinishSignIn = lazy(() => import('../screens/FinishSignIn'))
+const Onboarding = lazy(() => import('../screens/Onboarding'))
 
 const ease = [0.34, 1.56, 0.64, 1] as const
 
@@ -39,6 +43,7 @@ const slideUp = (el: React.ReactNode) => (
 export default function App() {
   return (
     <div className="mx-auto min-h-dvh max-w-[430px]">
+      <Suspense fallback={<div aria-busy="true" style={{ minHeight: '100dvh', background: '#FFFBEF' }} />}>
       <Routes>
         <Route path="/finish-signin" element={<FinishSignIn />} />
         <Route element={<RequireGuest />}>
@@ -54,11 +59,13 @@ export default function App() {
             <Route path="profile" element={<Profile />} />
           </Route>
           <Route path="/settings" element={<Settings />} />
+          <Route path="/settings/profile" element={<EditProfile />} />
           <Route path="/camera" element={slideUp(<Camera />)} />
           <Route path="/send" element={<Compose />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { getMessaging } from 'firebase-admin/messaging'
 import { setGlobalOptions } from 'firebase-functions/v2'
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
 import { logger } from 'firebase-functions'
+import { viewersOf } from './audience'
 import { dayIn, nextStreak } from './streak'
 
 initializeApp()
@@ -11,7 +12,7 @@ initializeApp()
 setGlobalOptions({ region: 'asia-south1', maxInstances: 3 })
 const db = getFirestore()
 
-type Settings = { notifyPosts?: boolean; notifyRequests?: boolean; notifyReactions?: boolean; closeOnly?: boolean }
+type Settings = { notifyPosts?: boolean; notifyRequests?: boolean; notifyReactions?: boolean }
 type Push = { title: string; body: string; url: string; tag: string }
 
 const nameOf = async (uid: string) => ((await db.doc(`profiles/${uid}`).get()).get('displayName') as string | undefined) ?? 'Someone'
@@ -77,28 +78,18 @@ export const onPeekCreated = onDocumentCreated('peeks/{peekId}', async (event) =
   const viewers = await db.runTransaction(async (t) => {
     const fresh = await t.get(snap.ref)
     if (fresh.get('counted')) return null
-    const friends = db.collection(`users/${author}/friends`)
-    const fs = await t.get(peek.audience === 'close' ? friends.where('close', '==', true) : friends)
+    const fs = await t.get(db.collection(`users/${author}/friends`))
     const userRef = db.doc(`users/${author}`)
     const stats = (await t.get(userRef)).get('stats') ?? { peeks: 0, streak: 0, lastPeekDate: null }
-    const ids = fs.docs.map((d) => d.id)
+    const ids = viewersOf(fs.docs.map((d) => d.id), peek)
     t.update(snap.ref, { visibleTo: [author, ...ids], counted: true })
     t.update(userRef, { stats: { peeks: (stats.peeks ?? 0) + 1, streak: nextStreak(stats.lastPeekDate, stats.streak ?? 0, today), lastPeekDate: today } })
     return ids
   })
   if (!viewers?.length) return
 
-  // Respect each friend's settings: posts on/off, and "only close friends" (= they marked the author close).
-  const wanted = (
-    await Promise.all(
-      viewers.map(async (v) => {
-        const s = await settingsOf(v)
-        if (s.notifyPosts === false) return null
-        if (s.closeOnly && !(await db.doc(`users/${v}/friends/${author}`).get()).get('close')) return null
-        return v
-      }),
-    )
-  ).filter((v): v is string => !!v)
+  // Respect each friend's setting for post notifications.
+  const wanted = (await Promise.all(viewers.map(async (v) => ((await settingsOf(v)).notifyPosts === false ? null : v)))).filter((v): v is string => !!v)
   if (!wanted.length) return
   const name = await nameOf(author)
   await pushTo(wanted, { title: `${name} just peeked`, body: peek.caption || 'See what they’re up to.', url: '/', tag: `peek-${event.params.peekId}` })

@@ -1,4 +1,4 @@
-import { collection, doc, getCountFromServer, updateDoc } from 'firebase/firestore'
+import { collection, getCountFromServer } from 'firebase/firestore'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSession } from '../app/session'
@@ -7,7 +7,7 @@ import PullToRefresh from '../components/PullToRefresh'
 import Skeleton from '../components/Skeleton'
 import { dayIn, yesterdayOf } from '../../functions/src/streak'
 import { peekPage, photoURL, type Peek } from '../data/peeks'
-import { uploadAvatar } from '../data/users'
+import { setAvatar } from '../data/users'
 import { db } from '../lib/firebase'
 
 /** The stored streak is from your last Peek; once a whole day passes without one, it's broken. */
@@ -26,9 +26,7 @@ export default function Profile() {
     if (!user) return
     setSaving(true)
     try {
-      // Same path every time, so add a version param to bust the cached image.
-      const url = await uploadAvatar(user.uid, b)
-      await updateDoc(doc(db, 'profiles', user.uid), { photoURL: `${url}&v=${Date.now()}` })
+      await setAvatar(user.uid, b)
     } finally {
       setSaving(false)
     }

@@ -17,14 +17,15 @@ export type Peek = {
   caption: string
   mood: Mood
   area: string | null
-  audience: 'all' | 'close'
+  audience: 'all' | 'some' // some = only the friends in `recipients`
+  recipients: string[]
   createdAt: Timestamp | null
 }
 
 const ext = (b: Blob) => (b.type === 'image/webp' ? 'webp' : 'jpg')
 
 /** Photos first, then the doc, so a Peek never appears without its images. Each attempt uses a fresh id. */
-export async function sendPeek(uid: string, d: Draft, p: { caption: string; mood: Mood; area: string | null; audience: 'all' | 'close' }) {
+export async function sendPeek(uid: string, d: Draft, p: { caption: string; mood: Mood; area: string | null; audience: 'all' | 'some'; recipients: string[] }) {
   const id = doc(collection(db, 'peeks')).id
   const backPath = `peeks/${uid}/${id}/back.${ext(d.back)}`
   const frontPath = `peeks/${uid}/${id}/front.${ext(d.front)}`

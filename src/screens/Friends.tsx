@@ -3,24 +3,11 @@ import { useSession } from '../app/session'
 import Avatar from '../components/Avatar'
 import PullToRefresh from '../components/PullToRefresh'
 import Skeleton, { RowSkeleton } from '../components/Skeleton'
-import { accept, clearProfileCache, decline, profileOf, sendRequest, watchFriends, watchIncoming, watchOutgoing, type Friend, type FriendRequest, type Relation } from '../data/friends'
-import { recentMembers, searchUsernames, type Card, type Person } from '../data/users'
+import { accept, clearProfileCache, decline, sendRequest, watchFriends, watchIncoming, watchOutgoing, type Friend, type FriendRequest, type Relation } from '../data/friends'
+import { useProfiles } from '../data/useProfiles'
+import { recentMembers, searchUsernames, type Person } from '../data/users'
 
 const smallBtn: React.CSSProperties = { height: 44, padding: '0 14px', borderRadius: 14, border: '2.5px solid #1A1A1A', background: '#1A1A1A', color: '#FFFFFF', fontFamily: 'inherit', fontWeight: 700, fontSize: 14, flexShrink: 0 }
-
-/** Resolves public cards for a list of uids (cached briefly in profileOf). Missing key = still loading. */
-function useProfiles(uids: string[], nonce: number) {
-  const [map, setMap] = useState<Record<string, Card | null>>({})
-  const key = uids.join(',')
-  useEffect(() => {
-    let live = true
-    Promise.all(uids.map(async (u) => [u, await profileOf(u)] as const)).then((pairs) => live && setMap(Object.fromEntries(pairs)))
-    return () => {
-      live = false
-    }
-  }, [key, nonce])
-  return map
-}
 
 const nameSkeleton = (
   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

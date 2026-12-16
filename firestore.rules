@@ -50,9 +50,9 @@ service cloud.firestore {
       function validPrivate(d) {
         return (d.city == null || (d.city is string && d.city.size() <= 40))
           && d.settings is map
-          && d.settings.keys().hasOnly(['notifyPosts', 'notifyRequests', 'notifyReactions', 'closeOnly', 'locationDefault'])
+          && d.settings.keys().hasOnly(['notifyPosts', 'notifyRequests', 'notifyReactions', 'locationDefault'])
           && d.settings.notifyPosts is bool && d.settings.notifyRequests is bool
-          && d.settings.notifyReactions is bool && d.settings.closeOnly is bool
+          && d.settings.notifyReactions is bool
           && d.settings.locationDefault is bool;
       }
 
@@ -79,14 +79,12 @@ service cloud.firestore {
 
       match /friends/{friendUid} {
         allow read: if signedIn() && uid == me();
-
         // Accepting: in one batch, the recipient writes both entries and deletes the request.
         // `other` is whichever side is not me; their pending request to me must exist now and be gone after.
         function other() { return uid == me() ? friendUid : uid; }
         allow create: if signedIn() && (uid == me() || friendUid == me()) && uid != friendUid
-          && request.resource.data.keys().hasOnly(['since', 'close'])
+          && request.resource.data.keys().hasOnly(['since'])
           && request.resource.data.since == request.time
-          && request.resource.data.close == false
           && pendingRequest(other(), me())
           && !existsAfter(doc('friendRequests/' + other() + '_' + me()))
           && existsAfter(doc('users/' + friendUid + '/friends/' + uid));
@@ -108,7 +106,7 @@ service cloud.firestore {
       function photo(side) { return 'peeks/' + me() + '/' + peekId + '/' + side + '\\.(webp|jpg)'; }
       // The author creates it visible only to themselves; the onPeekCreated Function fills in friends.
       allow create: if signedIn()
-        && d().keys().hasOnly(['authorId', 'backPath', 'frontPath', 'caption', 'mood', 'area', 'audience', 'visibleTo', 'createdAt'])
+        && d().keys().hasOnly(['authorId', 'backPath', 'frontPath', 'caption', 'mood', 'area', 'audience', 'recipients', 'visibleTo', 'createdAt'])
         && d().authorId == me()
         && d().backPath is string && d().backPath.matches(photo('back'))
         && d().frontPath is string && d().frontPath.matches(photo('front'))
@@ -116,7 +114,9 @@ service cloud.firestore {
         && d().mood in ['cozy', 'hyped', 'sleepy', 'focused', 'chill', 'meh']
         // Area name only, never coordinates.
         && (d().area == null || (d().area is string && d().area.size() > 0 && d().area.size() <= 40))
-        && d().audience in ['all', 'close']
+        // All friends (no list), or just the chosen ones. The Function drops anyone who isn't really a friend.
+        && ((d().audience == 'all' && d().recipients == [])
+          || (d().audience == 'some' && d().recipients is list && d().recipients.size() >= 1 && d().recipients.size() <= 100))
         && d().visibleTo == [me()]
         && d().createdAt == request.time;
 

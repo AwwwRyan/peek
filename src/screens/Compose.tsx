@@ -1,22 +1,15 @@
-import { collection, getCountFromServer, query, where } from 'firebase/firestore'
-import { useEffect, useMemo, useState } from 'react'
+﻿import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
+import Avatar from '../components/Avatar'
+import { MOOD_FACES } from '../components/moodFaces'
+import { watchFriends } from '../data/friends'
+import { useProfiles } from '../data/useProfiles'
 import { btnPink, errorText } from '../components/ui'
 import { sendPeek, type Mood } from '../data/peeks'
 import { getDraft, setDraft } from '../lib/draft'
-import { db } from '../lib/firebase'
 import { currentArea } from '../lib/geo'
 
-const MOOD_FACES: { id: Mood; color: string; eyes: string; mouth: string }[] = [
-  { id: 'cozy', color: '#FFE14D', eyes: 'M8 10.5q1-1.2 2 0M14 10.5q1-1.2 2 0', mouth: 'M8.5 14.5q3.5 3 7 0' },
-  { id: 'hyped', color: '#FF4F8B', eyes: 'M8 9l2 2M10 9l-2 2M14 9l2 2M16 9l-2 2', mouth: 'M8 14h8q-4 5-8 0' },
-  { id: 'sleepy', color: '#9EB1FF', eyes: 'M8 11h2.5M13.5 11H16', mouth: 'M9.5 15.5h5' },
-  { id: 'focused', color: '#8FD3FF', eyes: 'M8 10h3M13 10h3', mouth: 'M9 15h6' },
-  { id: 'chill', color: '#5BD08A', eyes: 'M8 10.5h2M14 10.5h2', mouth: 'M9 14.5q3 2 6 0' },
-  { id: 'meh', color: '#FFC98F', eyes: 'M8.5 10h1M14.5 10h1', mouth: 'M9 15.5q3-1.5 6 0' },
-]
-export { MOOD_FACES }
 
 const chip = (on: boolean): React.CSSProperties => ({ minHeight: 36, padding: '0 12px', borderRadius: 999, fontFamily: 'inherit', fontSize: 12, fontWeight: 700, border: '2px solid #1A1A1A', background: on ? '#1A1A1A' : '#FFFFFF', color: on ? '#FFFFFF' : '#1A1A1A' })
 
@@ -33,14 +26,17 @@ export default function Compose() {
   const [useLocation, setUseLocation] = useState(!!profile?.settings.locationDefault)
   const [area, setArea] = useState<string | null>(null)
   const [areaState, setAreaState] = useState<'idle' | 'finding' | 'failed'>('idle')
-  const [audience, setAudience] = useState<'all' | 'close'>('all')
-  const [closeCount, setCloseCount] = useState<number | null>(null)
+  const [audience, setAudience] = useState<'all' | 'some'>('all')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [friends, setFriends] = useState<string[] | null>(null) // null = loading
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (user) getCountFromServer(query(collection(db, 'users', user.uid, 'friends'), where('close', '==', true))).then((c) => setCloseCount(c.data().count), () => setCloseCount(0))
-  }, [user])
+  const me = user?.uid
+  useEffect(() => (me ? watchFriends(me, (f) => setFriends(f.map((x) => x.uid)), () => setFriends([])) : undefined), [me])
+  const cards = useProfiles(friends ?? [])
+  const friendsByName = [...(friends ?? [])].sort((a, b) => (cards[a]?.displayName ?? '').localeCompare(cards[b]?.displayName ?? ''))
+  const toggle = (uid: string) => setPicked((s) => (s.has(uid) ? new Set([...s].filter((x) => x !== uid)) : new Set([...s, uid])))
 
   // Only ask for location when the switch is on; the area name is all we keep.
   useEffect(() => {
@@ -58,12 +54,16 @@ export default function Compose() {
 
   if (!draft || !urls) return <Navigate to="/camera" replace />
 
+  const noOne = audience === 'some' && picked.size === 0
   const send = async () => {
     if (!user) return
+    if (noOne) return setError('Pick at least one friend, or send to all friends.')
     setBusy(true)
     setError('')
     try {
-      await sendPeek(user.uid, draft, { caption: caption.trim(), mood, area: useLocation ? area : null, audience })
+      // Only people who are still friends can be chosen; the server drops anyone else anyway.
+      const recipients = audience === 'some' ? [...picked].filter((u) => friends?.includes(u)) : []
+      await sendPeek(user.uid, draft, { caption: caption.trim(), mood, area: useLocation ? area : null, audience, recipients })
       setDraft(null)
       nav('/', { replace: true })
     } catch {
@@ -109,7 +109,7 @@ export default function Compose() {
     )})}
   </div>
 
-  <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", marginBottom: "18px"}}>
+  <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", marginBottom: "18px", overflow: "hidden"}}>
     <label style={{display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", borderBottom: "2px solid #EFE8D6", minHeight: 44, boxSizing: 'border-box'}}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg>
       <span style={{flex: "1", fontSize: "14px"}}><strong>Add location</strong> · <span aria-live="polite">{locationText}</span></span>
@@ -120,10 +120,26 @@ export default function Compose() {
       <span id="audience-label" style={{flex: "1", fontSize: "14px", fontWeight: "700"}}>Send to</span>
       <div role="radiogroup" aria-labelledby="audience-label" style={{ display: 'flex', gap: 8 }}>
         <button type="button" role="radio" aria-checked={audience === 'all'} onClick={() => setAudience('all')} style={chip(audience === 'all')}>All friends</button>
-        <button type="button" role="radio" aria-checked={audience === 'close'} disabled={!closeCount} onClick={() => setAudience('close')} style={{ ...chip(audience === 'close'), opacity: closeCount ? 1 : 0.45 }}>Close</button>
+        <button type="button" role="radio" aria-checked={audience === 'some'} disabled={!friends?.length} onClick={() => setAudience('some')} style={{ ...chip(audience === 'some'), opacity: friends?.length ? 1 : 0.45 }}>Choose{audience === 'some' && picked.size ? ` · ${picked.size}` : ''}</button>
       </div>
-      {closeCount === 0 && <p style={{ width: '100%', margin: '4px 0 0', fontSize: 12, color: '#5A5A5A' }}>Pick close friends in Settings to use this.</p>}
+      {friends && friends.length === 0 && <p style={{ width: '100%', margin: '4px 0 0', fontSize: 12, color: '#5A5A5A' }}>Add friends first, then you can pick who sees a Peek.</p>}
     </div>
+    {audience === 'some' && (
+      <ul aria-label="Choose friends" style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '2px solid #EFE8D6', maxHeight: 188, overflowY: 'auto' }}>
+        {friendsByName.map((u) => {
+          const c = cards[u]
+          return (
+            <li key={u}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 14px', minHeight: 48, boxSizing: 'border-box' }}>
+                <Avatar uid={u} profile={c} size={32} />
+                <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c?.displayName ?? 'Someone'}{c && <span style={{ fontWeight: 400, color: '#5A5A5A' }}> @{c.username}</span>}</span>
+                <input type="checkbox" checked={picked.has(u)} onChange={() => toggle(u)} aria-label={c?.displayName ?? 'Friend'} style={{ width: 22, height: 22, accentColor: '#3D5AFE' }} />
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+    )}
   </div>
 
   {error && <p role="alert" style={{ ...errorText, marginBottom: 12 }}>{error}</p>}
