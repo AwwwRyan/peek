@@ -4,6 +4,18 @@ service firebase.storage {
     function isImage() {
       return request.resource.contentType.matches('image/(webp|jpeg)') && request.resource.size < 2 * 1024 * 1024;
     }
+    match /peeks/{uid}/{peekId}/{file} {
+      // Create only: a sent Peek's photos can't be swapped afterwards. A retry uses a new peekId.
+      allow create: if request.auth != null && resource == null && request.auth.uid == uid && file.matches('(back|front)\\.(webp|jpg)') && isImage();
+      allow read: if request.auth != null && peekVisible(uid, peekId);
+      // Cleanup after a failed send only: once the Peek doc exists its photos are permanent.
+      allow delete: if request.auth != null && request.auth.uid == uid
+        && !firestore.exists(/databases/(default)/documents/peeks/$(peekId));
+    }
+    function peekVisible(uid, peekId) {
+      let peek = firestore.get(/databases/(default)/documents/peeks/$(peekId)).data;
+      return peek.authorId == uid && request.auth.uid in peek.visibleTo;
+    }
     match /avatars/{file} {
       // Owner only (needed for getDownloadURL). Friends load the avatar through the token URL in the profile,
       // and only people allowed to read the profile ever see that URL.

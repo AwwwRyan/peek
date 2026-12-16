@@ -87,6 +87,26 @@ service cloud.firestore {
         && getAfter(doc('users/' + me())).data.username == username;
     }
 
+    match /peeks/{peekId} {
+      allow read: if signedIn() && me() in resource.data.visibleTo;
+
+      function d() { return request.resource.data; }
+      function photo(side) { return 'peeks/' + me() + '/' + peekId + '/' + side + '\\.(webp|jpg)'; }
+      // The author creates it visible only to themselves; the onPeekCreated Function fills in friends.
+      allow create: if signedIn()
+        && d().keys().hasOnly(['authorId', 'backPath', 'frontPath', 'caption', 'mood', 'area', 'audience', 'visibleTo', 'createdAt'])
+        && d().authorId == me()
+        && d().backPath is string && d().backPath.matches(photo('back'))
+        && d().frontPath is string && d().frontPath.matches(photo('front'))
+        && d().caption is string && d().caption.size() <= 200
+        && d().mood in ['cozy', 'hyped', 'sleepy', 'focused', 'chill', 'meh']
+        // Area name only, never coordinates.
+        && (d().area == null || (d().area is string && d().area.size() > 0 && d().area.size() <= 40))
+        && d().audience in ['all', 'close']
+        && d().visibleTo == [me()]
+        && d().createdAt == request.time;
+    }
+
     match /friendRequests/{id} {
       allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me());
       // Accept deletes (same batch as the friend entries); the sender may cancel while pending.

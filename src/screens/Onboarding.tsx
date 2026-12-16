@@ -75,8 +75,11 @@ export default function Onboarding() {
       localStorage.removeItem(INVITER_KEY)
       nav('/', { replace: true })
     } catch (err) {
-      if ((err as Error).message === 'inviter') setError(`No one on Peek has the username @${inviter.replace(/^@/, '')}.`)
-      else {
+      if ((err as Error).message === 'inviter') {
+        // A dead invite link must not lock onboarding: drop it so the "Who invited you?" field shows.
+        localStorage.removeItem(INVITER_KEY)
+        setError(`No one on Peek has the username @${inviter.replace(/^@/, '')}.`)
+      } else {
         const taken = (await getDoc(doc(db, 'usernames', username)).catch(() => null))?.exists()
         if (taken) {
           setError('Someone just grabbed that username. Pick another.')

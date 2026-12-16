@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-peek \"node node_modules/vitest/vitest.mjs run tests/rules.test.ts\"",
-    "emulators": "firebase emulators:start --only auth,firestore,storage --import .emulator-data --export-on-exit"
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-peek \"node scripts/vitest.mjs run tests/rules.test.ts\"",
+    "emulators": "npm --prefix functions run build && firebase emulators:start --only auth,firestore,storage,functions --import .emulator-data --export-on-exit"
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.2",

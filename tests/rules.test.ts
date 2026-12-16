@@ -1,6 +1,6 @@
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, query, where, serverTimestamp, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore'
-import { getMetadata, ref, uploadBytes } from 'firebase/storage'
+import { deleteObject, getMetadata, ref, uploadBytes } from 'firebase/storage'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
@@ -225,5 +225,88 @@ describe('friends', () => {
   it('incoming-requests query is yours only', async () => {
     await assertSucceeds(getDocs(query(collection(as(FOUNDER), 'friendRequests'), where('to', '==', FOUNDER), where('status', '==', 'pending'))))
     await assertFails(getDocs(query(collection(as('u2'), 'friendRequests'), where('to', '==', FOUNDER))))
+  })
+})
+
+describe('peeks', () => {
+  const peek = (author: string, id: string, extra: object = {}) => ({
+    authorId: author, backPath: `peeks/${author}/${id}/back.webp`, frontPath: `peeks/${author}/${id}/front.webp`,
+    caption: 'first chai', mood: 'cozy', area: 'Bandra', audience: 'all', visibleTo: [author], createdAt: serverTimestamp(), ...extra,
+  })
+  const post = (uid: string, id: string, extra: object = {}) => setDoc(doc(as(uid), `peeks/${id}`), peek(uid, id, extra))
+
+  it('author can post a valid Peek visible only to themselves', () => assertSucceeds(post('u1', 'p1')))
+  it('client cannot choose who sees it', () => assertFails(post('u1', 'p1', { visibleTo: ['u1', 'stranger'] })))
+  it('cannot post as someone else or point at their photos', async () => {
+    await assertFails(setDoc(doc(as('u1'), 'peeks/p1'), peek('u2', 'p1', { visibleTo: ['u1'] })))
+    await assertFails(post('u1', 'p1', { backPath: 'peeks/u2/p1/back.webp' }))
+    await assertFails(post('u1', 'p1', { frontPath: 'peeks/u1/other/front.webp' }))
+  })
+  it('validates caption, mood, area and audience', async () => {
+    await assertFails(post('u1', 'p1', { caption: 'x'.repeat(201) }))
+    await assertSucceeds(post('u1', 'p2', { caption: 'x'.repeat(200) }))
+    await assertFails(post('u1', 'p3', { mood: 'angry' }))
+    await assertFails(post('u1', 'p4', { area: { lat: 19.05, lng: 72.83 } })) // never coordinates
+    await assertFails(post('u1', 'p5', { area: 'x'.repeat(41) }))
+    await assertSucceeds(post('u1', 'p6', { area: null }))
+    await assertFails(post('u1', 'p7', { audience: 'everyone' }))
+    await assertFails(post('u1', 'p8', { lat: 19.05 }))
+  })
+  it('no edits or deletes from clients', async () => {
+    await post('u1', 'p1')
+    await assertFails(updateDoc(doc(as('u1'), 'peeks/p1'), { caption: 'edited' }))
+    await assertFails(updateDoc(doc(as('u1'), 'peeks/p1'), { visibleTo: ['u1', 'u2'] }))
+    await assertFails(deleteDoc(doc(as('u1'), 'peeks/p1')))
+  })
+  it('only people in visibleTo can read it', async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'peeks/p1'), { ...peek('u1', 'p1'), visibleTo: ['u1', 'u2'], createdAt: new Date() }))
+    await assertSucceeds(getDoc(doc(as('u2'), 'peeks/p1')))
+    await assertFails(getDoc(doc(as('u3'), 'peeks/p1')))
+    await assertSucceeds(getDocs(query(collection(as('u2'), 'peeks'), where('visibleTo', 'array-contains', 'u2'))))
+    await assertFails(getDocs(query(collection(as('u3'), 'peeks'), where('authorId', '==', 'u1'))))
+  })
+})
+
+describe('storage: peek photos', () => {
+  const img = (n = 10) => new Uint8Array(n)
+  const st = (uid: string) => env.authenticatedContext(uid).storage()
+  const up = (uid: string, path: string, type = 'image/webp', n = 10) => uploadBytes(ref(st(uid), path), img(n), { contentType: type })
+
+  it('author uploads back and front under their own folder', async () => {
+    await assertSucceeds(up('u1', 'peeks/u1/p1/back.webp'))
+    await assertSucceeds(up('u1', 'peeks/u1/p1/front.jpg', 'image/jpeg'))
+  })
+  it('rejects other folders, other names, non-images, big files and overwrites', async () => {
+    await assertFails(up('u1', 'peeks/u2/p1/back.webp'))
+    await assertFails(up('u1', 'peeks/u1/p1/evil.webp'))
+    await assertFails(up('u1', 'peeks/u1/p1/back.webp', 'image/svg+xml'))
+    await assertFails(up('u1', 'peeks/u1/p1/back.webp', 'image/webp', 2 * 1024 * 1024 + 1))
+    await up('u1', 'peeks/u1/p2/back.webp')
+    await assertFails(up('u1', 'peeks/u1/p2/back.webp'))
+  })
+  it('read follows the Peek’s visibleTo (cross-service check)', async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), 'peeks/p1'), { authorId: 'u1', visibleTo: ['u1', 'u2'] })
+      await uploadBytes(ref(c.storage(), 'peeks/u1/p1/back.webp'), img(), { contentType: 'image/webp' })
+    })
+    await assertSucceeds(getMetadata(ref(st('u2'), 'peeks/u1/p1/back.webp')))
+    await assertFails(getMetadata(ref(st('u3'), 'peeks/u1/p1/back.webp')))
+  })
+  it('photo uploaded under someone else’s Peek id is not readable through that Peek', async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), 'peeks/p1'), { authorId: 'u1', visibleTo: ['u1', 'u2'] })
+      await uploadBytes(ref(c.storage(), 'peeks/u3/p1/back.webp'), img(), { contentType: 'image/webp' })
+    })
+    await assertFails(getMetadata(ref(st('u2'), 'peeks/u3/p1/back.webp')))
+  })
+  it('author can delete photos of a failed send, never of a sent Peek or someone else’s', async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await uploadBytes(ref(c.storage(), 'peeks/u1/orphan/back.webp'), img(), { contentType: 'image/webp' })
+      await uploadBytes(ref(c.storage(), 'peeks/u1/sent/back.webp'), img(), { contentType: 'image/webp' })
+      await setDoc(doc(c.firestore(), 'peeks/sent'), { authorId: 'u1', visibleTo: ['u1'] })
+    })
+    await assertFails(deleteObject(ref(st('u2'), 'peeks/u1/orphan/back.webp')))
+    await assertSucceeds(deleteObject(ref(st('u1'), 'peeks/u1/orphan/back.webp')))
+    await assertFails(deleteObject(ref(st('u1'), 'peeks/u1/sent/back.webp')))
   })
 })
