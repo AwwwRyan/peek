@@ -180,6 +180,7 @@ describe('friends', () => {
     await assertFails(b.commit())
   })
   it("'link' setting: any member can request", () => assertSucceeds(request(as('u2'), 'u2', 'u3')))
+  it('a named mutual friend is always verified, even when not needed', () => assertFails(request(as('u2'), 'u2', 'u3', FOUNDER)))
   it("'fof' setting: needs a real mutual friend", async () => {
     await setRequestsFrom('u3', 'fof')
     await assertFails(request(as('u2'), 'u2', 'u3'))

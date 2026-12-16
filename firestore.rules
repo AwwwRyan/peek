@@ -110,12 +110,14 @@ service cloud.firestore {
         && !exists(doc('users/' + me() + '/friends/' + to()))
         // They already asked you: accept theirs instead.
         && !pendingRequest(to(), me())
+        // A named mutual friend is always verified (the recipient sees it as "Friend of @x").
+        && (via() == null || (via() is string && exists(doc('users/' + via() + '/friends/' + me())) && exists(doc('users/' + via() + '/friends/' + to()))))
         && (
           // New user finishing onboarding: only the request to their inviter rides along with the profile write.
           (!exists(doc('users/' + me())) && getAfter(doc('users/' + me())).data.invitedBy == to())
           || get(doc('users/' + to())).data.settings.requestsFrom == 'link'
-          // 'fof': the sender names a mutual friend, and the rules check both friendships.
-          || (via() is string && exists(doc('users/' + via() + '/friends/' + me())) && exists(doc('users/' + via() + '/friends/' + to())))
+          // 'fof': allowed when a (verified, above) mutual friend is named.
+          || via() != null
         );
     }
   }
