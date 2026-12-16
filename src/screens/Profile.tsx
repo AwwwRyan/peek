@@ -5,9 +5,16 @@ import { useSession } from '../app/session'
 import AvatarCapture from '../components/AvatarCapture'
 import PullToRefresh from '../components/PullToRefresh'
 import Skeleton from '../components/Skeleton'
+import { dayIn, yesterdayOf } from '../../functions/src/streak'
 import { peekPage, photoURL, type Peek } from '../data/peeks'
 import { uploadAvatar } from '../data/users'
 import { db } from '../lib/firebase'
+
+/** The stored streak is from your last Peek; once a whole day passes without one, it's broken. */
+function liveStreak(s: { streak: number; lastPeekDate: string | null }) {
+  const today = dayIn(new Date())
+  return s.lastPeekDate === today || s.lastPeekDate === yesterdayOf(today) ? s.streak : 0
+}
 
 export default function Profile() {
   const { user, profile } = useSession()
@@ -82,7 +89,7 @@ export default function Profile() {
         <div style={{fontSize: "12px", fontWeight: "700"}}>peeks</div>
       </div>
       <div style={{background: "#FF4F8B", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>
-        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{profile.stats.streak}</div>
+        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{liveStreak(profile.stats)}</div>
         <div style={{fontSize: "12px", fontWeight: "700"}}>day streak</div>
       </div>
       <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>

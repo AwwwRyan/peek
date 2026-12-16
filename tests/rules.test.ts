@@ -126,6 +126,24 @@ describe('profiles', () => {
   })
 })
 
+describe('push tokens', () => {
+  const T = 'fcm:token-abc_123'
+  it('owner saves, refreshes and removes their own device token', async () => {
+    await assertSucceeds(setDoc(doc(as('u1'), `users/u1/tokens/${T}`), { updatedAt: serverTimestamp() }))
+    await assertSucceeds(setDoc(doc(as('u1'), `users/u1/tokens/${T}`), { updatedAt: serverTimestamp() }))
+    await assertSucceeds(getDocs(collection(as('u1'), 'users/u1/tokens')))
+    await assertSucceeds(deleteDoc(doc(as('u1'), `users/u1/tokens/${T}`)))
+  })
+  it('nobody else can read, add or remove them; no extra fields', async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), `users/u1/tokens/${T}`), { updatedAt: new Date() }))
+    await assertFails(getDocs(collection(as(A), 'users/u1/tokens')))
+    await assertFails(setDoc(doc(as(A), 'users/u1/tokens/evil'), { updatedAt: serverTimestamp() }))
+    await assertFails(deleteDoc(doc(as(A), `users/u1/tokens/${T}`)))
+    await assertFails(setDoc(doc(as('u1'), 'users/u1/tokens/x'), { updatedAt: serverTimestamp(), uid: 'u1' }))
+  })
+  it('push log is server-only', () => assertFails(getDoc(doc(as(A), 'pushLog/req_a_b'))))
+})
+
 describe('storage: avatars', () => {
   const img = (n = 10) => new Uint8Array(n)
   const st = (uid: string) => env.authenticatedContext(uid).storage()

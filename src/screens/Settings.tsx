@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { signOut } from 'firebase/auth'
 import { Link } from 'react-router-dom'
 import { auth } from '../lib/firebase'
+import { disablePush } from '../lib/push'
 
 export default function Settings() {
   const [on, setOn] = useState<Record<string, boolean>>({ posts: true, requests: true, reacts: true, close: false })
@@ -69,7 +70,12 @@ export default function Settings() {
 
   <div style={{display: "flex", gap: "10px"}}>
     <Link to="/" style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFE14D", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", fontWeight: "700", fontSize: "14px"}}>Add to Home Screen</Link>
-    <button type="button" onClick={() => signOut(auth)} style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: "700", fontSize: "14px"}}>Sign out</button>
+    <button type="button" onClick={async () => {
+      // Stop this device getting this account's notifications before signing out.
+      // Capped: offline, the delete never completes and sign-out must still work.
+      if (auth.currentUser) await Promise.race([disablePush(auth.currentUser.uid), new Promise((r) => setTimeout(r, 3000))])
+      await signOut(auth)
+    }} style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: "700", fontSize: "14px"}}>Sign out</button>
   </div>
 </div>
   )

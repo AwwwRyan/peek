@@ -69,6 +69,14 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['city', 'settings'])
         && validPrivate(request.resource.data);
 
+      // Push tokens, one doc per device (doc id = FCM token). Owner only; Functions read them to send.
+      match /tokens/{token} {
+        allow read, delete: if signedIn() && uid == me();
+        allow create, update: if signedIn() && uid == me()
+          && request.resource.data.keys().hasOnly(['updatedAt'])
+          && request.resource.data.updatedAt == request.time;
+      }
+
       match /friends/{friendUid} {
         allow read: if signedIn() && uid == me();
 

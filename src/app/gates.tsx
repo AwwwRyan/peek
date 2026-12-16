@@ -1,4 +1,6 @@
+import { useEffect } from 'react'
 import { Navigate, Outlet } from 'react-router-dom'
+import { syncPush } from '../lib/push'
 import { useSession } from './session'
 
 function Splash() {
@@ -12,6 +14,11 @@ function Splash() {
 /** Signed in and onboarded. */
 export function RequireMember() {
   const { user, profile, loading } = useSession()
+  const memberUid = profile ? user?.uid : undefined
+  // Tokens can rotate; re-save this device's one on each start (only if notifications are already allowed).
+  useEffect(() => {
+    if (memberUid) syncPush(memberUid)
+  }, [memberUid])
   if (loading) return <Splash />
   if (!user) return <Navigate to="/signin" replace />
   if (!profile) return <Navigate to="/onboarding" replace />

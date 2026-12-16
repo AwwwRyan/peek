@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useSession } from '../app/session'
 import Avatar from '../components/Avatar'
 import PullToRefresh from '../components/PullToRefresh'
+import PushCard from '../components/PushCard'
 import Skeleton from '../components/Skeleton'
 import { clearProfileCache, profileOf, watchFriends } from '../data/friends'
 import { peekPage, photoURL, react, reactions, type Cursor, type Peek } from '../data/peeks'
@@ -220,6 +221,7 @@ export default function Feed() {
   </div>
 
   <div role="tabpanel" aria-busy={!!busy} style={{padding: "0 20px", display: "flex", flexDirection: "column", gap: "22px"}}>
+    {tab === 'today' && <PushCard uid={me} />}
     {failed === 'refresh' && <p role="alert" style={{ margin: 0, padding: '10px 14px', background: '#FFFFFF', border: '2.5px solid #1A1A1A', borderRadius: 14, fontSize: 14, fontWeight: 700 }}>Couldn’t refresh. Check your connection and pull to try again.</p>}
 
     {busy === 'first' ? (<>
