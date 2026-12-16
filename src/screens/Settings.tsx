@@ -71,7 +71,8 @@ export default function Settings() {
     default: (<><span style={{ flex: 1 }}>Notifications are off on this device.</span><button type="button" onClick={turnOn} disabled={pushBusy} style={smallBtn}>{pushBusy ? 'Turning on…' : 'Turn on'}</button></>),
     denied: 'Notifications are blocked for Peek in this browser. Allow them in the site settings.',
     'home-screen': (<><span style={{ flex: 1 }}>On iPhone, notifications work once Peek is on your Home Screen.</span><button type="button" onClick={() => setInstallOpen(true)} style={smallBtn}>How</button></>),
-    unsupported: 'This browser can’t show notifications.',
+    // Without the push key (see .env.example) nothing is supported yet; say that instead of blaming the browser.
+    unsupported: import.meta.env.VITE_FIREBASE_VAPID_KEY ? 'This browser can’t show notifications.' : 'Notifications aren’t set up yet.',
   }
 
   return (
