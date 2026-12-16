@@ -73,7 +73,7 @@ export default function Settings() {
     <button type="button" onClick={async () => {
       // Stop this device getting this account's notifications before signing out.
       // Capped: offline, the delete never completes and sign-out must still work.
-      if (auth.currentUser) await Promise.race([disablePush(auth.currentUser.uid), new Promise((r) => setTimeout(r, 3000))])
+      await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 3000))])
       await signOut(auth)
     }} style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: "700", fontSize: "14px"}}>Sign out</button>
   </div>

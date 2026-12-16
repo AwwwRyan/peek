@@ -31,13 +31,22 @@ async function firstIn(key: string, ms: number) {
   })
 }
 
-/** Sends to every device of each user, and deletes tokens FCM says are dead. */
+/**
+ * Sends to each user's newest devices, one send per user so one account's tokens (clients write their own)
+ * can't push a batch past FCM's 500 limit or fail everyone else's. Deletes tokens FCM says are dead.
+ */
 async function pushTo(uids: string[], msg: Push) {
-  const refs = (await Promise.all(uids.map((u) => db.collection(`users/${u}/tokens`).get()))).flatMap((s) => s.docs.map((d) => d.ref))
+  const results = await Promise.allSettled(uids.map((u) => pushToUser(u, msg)))
+  const failed = results.filter((r) => r.status === 'rejected')
+  if (failed.length) logger.warn('push failed for some users', { failed: failed.length, reason: String((failed[0] as PromiseRejectedResult).reason) })
+}
+
+async function pushToUser(uid: string, msg: Push) {
+  const refs = (await db.collection(`users/${uid}/tokens`).orderBy('updatedAt', 'desc').limit(10).get()).docs.map((d) => d.ref)
   if (!refs.length) return
   if (process.env.FUNCTIONS_EMULATOR === 'true') {
     // FCM isn't emulated: log what would be sent instead.
-    logger.info('push (emulator, not sent)', { to: uids, devices: refs.length, ...msg })
+    logger.info('push (emulator, not sent)', { to: uid, devices: refs.length, ...msg })
     return
   }
   // Data-only: our service worker shows it, the same way on every browser.
@@ -50,7 +59,7 @@ async function pushTo(uids: string[], msg: Push) {
     r.error && ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(r.error.code) ? [refs[i]] : [],
   )
   await Promise.all(dead.map((r) => r.delete()))
-  if (res.failureCount > dead.length) logger.warn('push failures', { failures: res.failureCount, removed: dead.length })
+  if (res.failureCount > dead.length) logger.warn('push failures', { uid, failures: res.failureCount, removed: dead.length })
 }
 
 /**
