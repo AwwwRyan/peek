@@ -1,5 +1,74 @@
-import { Fragment } from 'react'
-import { Link } from 'react-router-dom'
+import { GoogleAuthProvider, sendSignInLinkToEmail, signInWithPopup } from 'firebase/auth'
+import { useState } from 'react'
+import { btnDark, btnLight, errorText, input } from '../components/ui'
+import { auth } from '../lib/firebase'
+
+export const EMAIL_KEY = 'peek.emailForSignIn'
+
+function AuthButtons() {
+  const [mode, setMode] = useState<'pick' | 'email' | 'sent'>('pick')
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const google = async () => {
+    setError('')
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider())
+    } catch (e) {
+      const code = (e as { code?: string }).code
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') setError('Google sign-in didn’t work. Try again?')
+    }
+  }
+  const sendLink = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      // No email or invite state in the URL: the docs warn that enables session injection.
+      await sendSignInLinkToEmail(auth, email, { url: `${location.origin}/finish-signin`, handleCodeInApp: true })
+      localStorage.setItem(EMAIL_KEY, email)
+      setMode('sent')
+    } catch {
+      setError('Couldn’t send the link. Check the address and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {mode === 'pick' && (
+        <>
+          <button type="button" onClick={google} style={btnDark}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path></svg>
+            Continue with Google
+          </button>
+          <button type="button" onClick={() => setMode('email')} style={btnLight}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 7l9 6 9-6"></path></svg>
+            Sign in with email link
+          </button>
+        </>
+      )}
+      {mode === 'email' && (
+        <form onSubmit={sendLink} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label htmlFor="email" style={{ fontSize: 13, fontWeight: 700 }}>Your email</label>
+          <input id="email" type="email" required autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" style={input} />
+          <button type="submit" disabled={busy} style={{ ...btnDark, opacity: busy ? 0.6 : 1 }}>{busy ? 'Sending…' : 'Send me a link'}</button>
+          <button type="button" onClick={() => setMode('pick')} style={{ background: 'none', border: 0, fontWeight: 700, fontSize: 14, minHeight: 44, color: '#1A1A1A' }}>Back</button>
+        </form>
+      )}
+      {mode === 'sent' && (
+        <div role="status" style={{ background: '#FFFFFF', border: '2.5px solid #1A1A1A', borderRadius: 18, boxShadow: '4px 4px 0 #1A1A1A', padding: 16 }}>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 16 }}>Check your inbox</p>
+          <p style={{ margin: '4px 0 0', fontSize: 14 }}>We sent a sign-in link to <strong>{email}</strong>. Open it on this phone.</p>
+        </div>
+      )}
+      {error && <p role="alert" style={errorText}>{error}</p>}
+      <p style={{margin: "6px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Invite-only — ask a friend for their link.</p>
+    </div>
+  )
+}
 
 export default function SignIn() {
   return (
@@ -31,17 +100,7 @@ export default function SignIn() {
   <h1 style={{margin: "8px 0 8px", fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "52px", lineHeight: "0.95", letterSpacing: "-2px"}}>peek at<br />your people.</h1>
   <p style={{margin: "0 0 auto", fontSize: "16px", lineHeight: "1.45", maxWidth: "300px"}}>Snap both cameras whenever something's worth sharing. Add a mood, send it to your people. No filters, no strangers.</p>
 
-  <div style={{display: "flex", flexDirection: "column", gap: "12px"}}>
-    <Link to="/" style={{height: "56px", borderRadius: "18px", background: "#1A1A1A", color: "#FFFFFF", textDecoration: "none", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", fontWeight: "700", fontSize: "16px", boxShadow: "4px 4px 0 #FF4F8B"}}>
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path></svg>
-      Continue with Google
-    </Link>
-    <Link to="/" style={{height: "56px", borderRadius: "18px", background: "#FFFFFF", color: "#1A1A1A", textDecoration: "none", border: "2.5px solid #1A1A1A", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", fontWeight: "700", fontSize: "16px", boxShadow: "4px 4px 0 #1A1A1A"}}>
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 7l9 6 9-6"></path></svg>
-      Sign in with email link
-    </Link>
-    <p style={{margin: "6px 0 0", textAlign: "center", fontSize: "13px"}}>New here? Invite-only — ask a friend for their link.</p>
-  </div>
+  <AuthButtons />
 </div>
   )
 }

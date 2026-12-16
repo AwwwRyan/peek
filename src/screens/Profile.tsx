@@ -1,7 +1,34 @@
-import { Fragment } from 'react'
+import { collection, doc, getCountFromServer, updateDoc } from 'firebase/firestore'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useSession } from '../app/session'
+import AvatarCapture from '../components/AvatarCapture'
+import { uploadAvatar } from '../data/users'
+import { db } from '../lib/firebase'
 
 export default function Profile() {
+  const { user, profile } = useSession()
+  const [friendCount, setFriendCount] = useState<number | null>(null)
+  const [capturing, setCapturing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    // One aggregate read instead of loading the whole friends list.
+    if (user) getCountFromServer(collection(db, 'users', user.uid, 'friends')).then((c) => setFriendCount(c.data().count), () => setFriendCount(0))
+  }, [user])
+  const onPhoto = useCallback(async (b: Blob) => {
+    setCapturing(false)
+    if (!user) return
+    setSaving(true)
+    try {
+      // Same path every time, so add a version param to bust the cached image.
+      const url = await uploadAvatar(user.uid, b)
+      await updateDoc(doc(db, 'users', user.uid), { photoURL: `${url}&v=${Date.now()}` })
+    } finally {
+      setSaving(false)
+    }
+  }, [user])
+  const onCancel = useCallback(() => setCapturing(false), [])
+  if (!profile) return null
   const memories = [
     { day: 'Dec 15', color: '#8FD3FF', inset: '#FFB3CC' },
     { day: 'Dec 14', color: '#FFC98F', inset: '#9EB1FF' },
@@ -25,28 +52,28 @@ export default function Profile() {
   <div style={{padding: "0 20px", marginTop: "-64px", position: "relative"}}>
     <div style={{position: "relative", width: "124px", height: "124px"}}>
       <div style={{width: "124px", height: "124px", borderRadius: "50%", background: "#FFB3CC", border: "4px solid #1A1A1A", boxSizing: "border-box", overflow: "hidden", boxShadow: "5px 5px 0 #1A1A1A"}}>
-        <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 124 124"><circle cx="62" cy="54" r="28" fill="#FFD9B8" stroke="#1A1A1A" strokeWidth="3"></circle><circle cx="52" cy="50" r="3.5" fill="#1A1A1A"></circle><circle cx="72" cy="50" r="3.5" fill="#1A1A1A"></circle><path d="M50 64 Q62 76 74 64" fill="none" stroke="#1A1A1A" strokeWidth="3" strokeLinecap="round"></path><path d="M16 124 Q62 84 108 124" fill="#FFE14D" stroke="#1A1A1A" strokeWidth="3"></path></svg>
+        {profile.photoURL ? <img src={profile.photoURL} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: saving ? 0.5 : 1 }} /> : <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 124 124"><circle cx="62" cy="54" r="28" fill="#FFD9B8" stroke="#1A1A1A" strokeWidth="3"></circle><circle cx="52" cy="50" r="3.5" fill="#1A1A1A"></circle><circle cx="72" cy="50" r="3.5" fill="#1A1A1A"></circle><path d="M50 64 Q62 76 74 64" fill="none" stroke="#1A1A1A" strokeWidth="3" strokeLinecap="round"></path><path d="M16 124 Q62 84 108 124" fill="#FFE14D" stroke="#1A1A1A" strokeWidth="3"></path></svg>}
       </div>
-      <button aria-label="Change profile picture" style={{position: "absolute", right: "-4px", bottom: "2px", width: "44px", height: "44px", borderRadius: "50%", background: "#FFE14D", border: "3px solid #1A1A1A", display: "flex", alignItems: "center", justifyContent: "center"}}>
+      <button type="button" aria-label="Change profile picture" onClick={() => setCapturing(true)} disabled={saving} style={{position: "absolute", right: "-4px", bottom: "2px", width: "44px", height: "44px", borderRadius: "50%", background: "#FFE14D", border: "3px solid #1A1A1A", display: "flex", alignItems: "center", justifyContent: "center"}}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
       </button>
     </div>
 
-    <h1 style={{margin: "14px 0 2px", fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "30px", letterSpacing: "-0.5px"}}>Aryan</h1>
-    <div style={{fontSize: "14px", color: "#5A5A5A", marginBottom: "8px"}}>@aryan · Mumbai</div>
-    <p style={{margin: "0 0 18px", fontSize: "14px", lineHeight: "1.4"}}>professional overthinker, part-time runner</p>
+    <h1 style={{margin: "14px 0 2px", fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "30px", letterSpacing: "-0.5px"}}>{profile.displayName}</h1>
+    <div style={{fontSize: "14px", color: "#5A5A5A", marginBottom: "8px"}}>@{profile.username}{profile.city ? ` · ${profile.city}` : ""}</div>
+    <p style={{margin: "0 0 18px", fontSize: "14px", lineHeight: "1.4"}}>{profile.bio}</p>
 
     <div style={{display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "10px", marginBottom: "22px"}}>
       <div style={{background: "#FFE14D", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>
-        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>186</div>
+        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{profile.stats.peeks}</div>
         <div style={{fontSize: "12px", fontWeight: "700"}}>peeks</div>
       </div>
       <div style={{background: "#FF4F8B", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>
-        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>24</div>
+        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{profile.stats.streak}</div>
         <div style={{fontSize: "12px", fontWeight: "700"}}>day streak</div>
       </div>
       <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>
-        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>12</div>
+        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{friendCount ?? "–"}</div>
         <div style={{fontSize: "12px", fontWeight: "700"}}>friends</div>
       </div>
     </div>
@@ -62,6 +89,7 @@ export default function Profile() {
     </div>
   </div>
 
+  {capturing && <AvatarCapture onDone={onPhoto} onCancel={onCancel} />}
 </div>
   )
 }

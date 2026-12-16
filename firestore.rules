@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function doc(p) { return path('/databases/' + database + '/documents/' + p); }
+    function validUsername(u) { return u is string && u.matches('^[a-z0-9_]{3,20}$'); }
+
+    // Bootstrap: config/app { founderEmails: [...] } is set by hand in the console; clients can't read or write it.
+    match /config/{id} { allow read, write: if false; }
+
+    match /users/{uid} {
+      // Only yourself, friends, or someone you have a request with. Being a member alone is not enough:
+      // anyone who knows one username can become a member.
+      allow get: if signedIn() && (uid == me()
+        || exists(doc('users/' + me() + '/friends/' + uid))
+        || exists(doc('friendRequests/' + me() + '_' + uid))
+        || exists(doc('friendRequests/' + uid + '_' + me())));
+
+      // Only this project's own avatar file for this user, so a profile can't make friends' browsers load an outside URL.
+      function validPhotoURL(u) {
+        return u is string && u.size() <= 1000
+          && u.matches('^(https://firebasestorage\\.googleapis\\.com|http://127\\.0\\.0\\.1:9199)/v0/b/peek-b0d6c\\.firebasestorage\\.app/o/avatars%2F' + uid + '\\.(webp|jpg)\\?.*');
+      }
+      function validProfile(d) {
+        return d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 40
+          && validUsername(d.username)
+          && d.bio is string && d.bio.size() <= 120
+          && (d.photoURL == null || validPhotoURL(d.photoURL))
+          && (d.city == null || (d.city is string && d.city.size() <= 40))
+          && d.settings is map
+          && d.settings.keys().hasOnly(['notifyPosts', 'notifyRequests', 'notifyReactions', 'closeOnly', 'locationDefault', 'requestsFrom'])
+          && d.settings.notifyPosts is bool && d.settings.notifyRequests is bool
+          && d.settings.notifyReactions is bool && d.settings.closeOnly is bool
+          && d.settings.locationDefault is bool
+          && d.settings.requestsFrom in ['link', 'fof'];
+      }
+      function invitedBy(d) {
+        // Invite-only: the same batch must create a pending request to an existing member.
+        return d.invitedBy is string && d.invitedBy != uid
+          && exists(doc('users/' + d.invitedBy))
+          && existsAfter(doc('friendRequests/' + uid + '_' + d.invitedBy));
+      }
+      function isFounder() {
+        return request.auth.token.email_verified == true
+          && request.auth.token.email in get(doc('config/app')).data.founderEmails;
+      }
+
+      allow create: if uid == me()
+        && request.resource.data.keys().hasOnly(['displayName', 'username', 'bio', 'photoURL', 'city', 'settings', 'stats', 'invitedBy', 'createdAt'])
+        && validProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        // Stats are owned by Cloud Functions after this.
+        && request.resource.data.stats == { 'peeks': 0, 'streak': 0, 'lastPeekDate': null }
+        && getAfter(doc('usernames/' + request.resource.data.username)).data.uid == uid
+        && (invitedBy(request.resource.data) || (request.resource.data.invitedBy == null && isFounder()));
+
+      allow update: if uid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'bio', 'photoURL', 'city', 'settings'])
+        && validProfile(request.resource.data);
+
+      // Writes come in phase c (accepting requests).
+      match /friends/{friendUid} {
+        allow read: if uid == me();
+      }
+    }
+
+    match /usernames/{username} {
+      allow get: if signedIn();
+      allow create: if validUsername(username)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == me()
+        && getAfter(doc('users/' + me())).data.username == username;
+    }
+
+    match /friendRequests/{id} {
+      allow get: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+      allow create: if id == me() + '_' + request.resource.data.to
+        && request.resource.data.keys().hasOnly(['from', 'to', 'status', 'createdAt'])
+        && request.resource.data.from == me()
+        && request.resource.data.to != me()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && existsAfter(doc('users/' + me()))
+        && exists(doc('users/' + request.resource.data.to));
+    }
+  }
+}

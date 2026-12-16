@@ -8,3 +8,5 @@ dist
 functions/lib
 .playwright-mcp
 *.tsbuildinfo
+.emulator-data
+*-debug.log

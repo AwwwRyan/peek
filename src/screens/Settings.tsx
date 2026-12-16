@@ -1,5 +1,7 @@
 import { Fragment, useState } from 'react'
+import { signOut } from 'firebase/auth'
 import { Link } from 'react-router-dom'
+import { auth } from '../lib/firebase'
 
 export default function Settings() {
   const [on, setOn] = useState<Record<string, boolean>>({ posts: true, requests: true, reacts: true, close: false })
@@ -72,7 +74,7 @@ export default function Settings() {
 
   <div style={{display: "flex", gap: "10px"}}>
     <Link to="/" style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFE14D", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", fontWeight: "700", fontSize: "14px"}}>Add to Home Screen</Link>
-    <Link to="/" style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", fontWeight: "700", fontSize: "14px"}}>Sign out</Link>
+    <button type="button" onClick={() => signOut(auth)} style={{flex: "1", height: "48px", borderRadius: "16px", border: "2.5px solid #1A1A1A", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: "700", fontSize: "14px"}}>Sign out</button>
   </div>
 </div>
   )

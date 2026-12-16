@@ -1,7 +1,9 @@
 import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
+import { useSession } from '../app/session'
 
 export default function Feed() {
+  const { profile } = useSession()
   const accent = '#FF4F8B'
   return (
 <div style={{width: "100%", minHeight: "100dvh", boxSizing: "border-box", position: "relative", background: "#FFFBEF", fontFamily: "'DM Sans', sans-serif", color: "#1A1A1A", paddingBottom: "130px"}}>
@@ -18,7 +20,7 @@ export default function Feed() {
         <span style={{position: "absolute", top: "-6px", right: "-6px", minWidth: "20px", height: "20px", borderRadius: "10px", background: "#3D5AFE", color: "#FFFFFF", fontSize: "11px", fontWeight: "700", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid #1A1A1A"}}>3</span>
       </button>
       <Link to="/profile" aria-label="Your profile" style={{width: "44px", height: "44px", borderRadius: "50%", background: "#FFB3CC", border: "2.5px solid #1A1A1A", boxSizing: "border-box", boxShadow: "3px 3px 0 #1A1A1A", overflow: "hidden", display: "block"}}>
-        <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 124 124"><circle cx="62" cy="54" r="28" fill="#FFD9B8" stroke="#1A1A1A" strokeWidth="5"></circle><path d="M16 124 Q62 84 108 124" fill="#FFE14D" stroke="#1A1A1A" strokeWidth="5"></path></svg>
+        {profile?.photoURL ? <img src={profile.photoURL} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 124 124"><circle cx="62" cy="54" r="28" fill="#FFD9B8" stroke="#1A1A1A" strokeWidth="5"></circle><path d="M16 124 Q62 84 108 124" fill="#FFE14D" stroke="#1A1A1A" strokeWidth="5"></path></svg>}
       </Link>
     </div>
   </header>
