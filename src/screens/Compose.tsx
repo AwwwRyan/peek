@@ -23,7 +23,8 @@ const chip = (on: boolean): React.CSSProperties => ({ minHeight: 36, padding: '0
 export default function Compose() {
   const nav = useNavigate()
   const { user, profile } = useSession()
-  const draft = getDraft()
+  // Read once: after sending, the draft is cleared while this screen is still animating out; it must not bounce to /camera.
+  const [draft] = useState(getDraft)
   const urls = useMemo(() => draft && { back: URL.createObjectURL(draft.back), front: URL.createObjectURL(draft.front) }, [draft])
   useEffect(() => () => void (urls && (URL.revokeObjectURL(urls.back), URL.revokeObjectURL(urls.front))), [urls])
 

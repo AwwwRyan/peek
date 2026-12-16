@@ -1,20 +1,19 @@
 import { collection, doc, getCountFromServer, updateDoc } from 'firebase/firestore'
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSession } from '../app/session'
 import AvatarCapture from '../components/AvatarCapture'
+import PullToRefresh from '../components/PullToRefresh'
+import Skeleton from '../components/Skeleton'
+import { peekPage, photoURL, type Peek } from '../data/peeks'
 import { uploadAvatar } from '../data/users'
 import { db } from '../lib/firebase'
 
 export default function Profile() {
   const { user, profile } = useSession()
-  const [friendCount, setFriendCount] = useState<number | null>(null)
+  const [friendCount, setFriendCount] = useState<number | null | 'error'>(null) // null = loading
   const [capturing, setCapturing] = useState(false)
   const [saving, setSaving] = useState(false)
-  useEffect(() => {
-    // One aggregate read instead of loading the whole friends list.
-    if (user) getCountFromServer(collection(db, 'users', user.uid, 'friends')).then((c) => setFriendCount(c.data().count), () => setFriendCount(0))
-  }, [user])
   const onPhoto = useCallback(async (b: Blob) => {
     setCapturing(false)
     if (!user) return
@@ -28,16 +27,30 @@ export default function Profile() {
     }
   }, [user])
   const onCancel = useCallback(() => setCapturing(false), [])
+  const [memories, setMemories] = useState<Peek[] | null | 'error'>(null) // null = loading
+
+  // keep: a refresh that fails keeps what's on screen instead of swapping it for an error.
+  const load = useCallback(async (keep: boolean) => {
+    if (!user) return
+    const [count, mem] = await Promise.allSettled([
+      // One aggregate read instead of loading the whole friends list.
+      getCountFromServer(collection(db, 'users', user.uid, 'friends')).then((c) => c.data().count),
+      peekPage(user.uid, null, true, 9).then((r) => r.peeks),
+    ])
+    if (count.status === 'fulfilled') setFriendCount(count.value)
+    else setFriendCount((old) => (keep && typeof old === 'number' ? old : 'error'))
+    if (mem.status === 'fulfilled') setMemories(mem.value)
+    else setMemories((old) => (keep && Array.isArray(old) ? old : 'error'))
+    if (count.status === 'rejected' || mem.status === 'rejected') throw new Error('load')
+  }, [user])
+  useEffect(() => {
+    load(false).catch(() => {})
+  }, [load])
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const refresh = () => (setRefreshFailed(false), load(true).catch(() => setRefreshFailed(true)))
   if (!profile) return null
-  const memories = [
-    { day: 'Dec 15', color: '#8FD3FF', inset: '#FFB3CC' },
-    { day: 'Dec 14', color: '#FFC98F', inset: '#9EB1FF' },
-    { day: 'Dec 13', color: '#5BD08A', inset: '#FFE14D' },
-    { day: 'Dec 12', color: '#9EB1FF', inset: '#FF4F8B' },
-    { day: 'Dec 11', color: '#FFE14D', inset: '#8FD3FF' },
-    { day: 'Dec 10', color: '#FFB3CC', inset: '#5BD08A' },
-  ]
   return (
+<PullToRefresh onRefresh={refresh}>
 <div style={{width: "100%", minHeight: "100dvh", boxSizing: "border-box", position: "relative", background: "#FFFBEF", fontFamily: "'DM Sans', sans-serif", color: "#1A1A1A", paddingBottom: "130px"}}>
 
   <div style={{height: "150px", background: "#3D5AFE", borderBottom: "3px solid #1A1A1A", position: "relative"}}>
@@ -73,23 +86,59 @@ export default function Profile() {
         <div style={{fontSize: "12px", fontWeight: "700"}}>day streak</div>
       </div>
       <div style={{background: "#FFFFFF", border: "2.5px solid #1A1A1A", borderRadius: "18px", padding: "12px", boxShadow: "3px 3px 0 #1A1A1A"}}>
-        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{friendCount ?? "–"}</div>
+        <div style={{fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: "800", fontSize: "26px"}}>{friendCount === null ? <Skeleton w={28} h={28} style={{ margin: '2px 0' }} /> : friendCount === 'error' ? '–' : friendCount}</div>
         <div style={{fontSize: "12px", fontWeight: "700"}}>friends</div>
       </div>
     </div>
 
-    <h2 style={{margin: "0 0 10px", fontSize: "15px", fontWeight: "700"}}>Your memories</h2>
-    <div style={{display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px"}}>
-      {memories.map((m, i) => (<Fragment key={i}>
-        <div style={{position: "relative", height: "116px", borderRadius: "14px", border: "2.5px solid #1A1A1A", background: m.color, overflow: "hidden"}}>
-          <div style={{position: "absolute", top: "6px", left: "6px", width: "30px", height: "40px", borderRadius: "6px", border: "2px solid #1A1A1A", background: m.inset}}></div>
-          <span style={{position: "absolute", left: "6px", bottom: "6px", padding: "2px 7px", borderRadius: "999px", background: "#FFFFFF", border: "1.5px solid #1A1A1A", fontSize: "11px", fontWeight: "700"}}>{m.day}</span>
-        </div>
-      </Fragment>))}
+    <div style={{display: "flex", alignItems: "baseline", justifyContent: "space-between", margin: "0 0 10px"}}>
+      <h2 style={{margin: 0, fontSize: "15px", fontWeight: "700"}}>Your memories</h2>
+      {Array.isArray(memories) && memories.length > 0 && <Link to="/?tab=memories" style={{fontSize: 13, fontWeight: 700, color: "#1A1A1A", minHeight: 44, display: "flex", alignItems: "center"}}>See all</Link>}
     </div>
+    {refreshFailed && <p role="alert" style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 700 }}>Couldn’t refresh. Check your connection and pull to try again.</p>}
+    {memories === null ? (
+      <div aria-busy="true">
+        <p className="sr-only">Loading your memories…</p>
+        <div aria-hidden="true" style={{display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px"}}>
+          {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} h={116} r={14} />)}
+        </div>
+      </div>
+    ) : memories === 'error' ? (
+      <div role="alert" style={{ padding: 16, background: '#FFFFFF', border: '2.5px dashed #1A1A1A', borderRadius: 20, fontSize: 14 }}>
+        <p style={{ margin: '0 0 10px' }}>Couldn’t load your memories.</p>
+        <button type="button" onClick={() => (setMemories(null), load(false).catch(() => {}))} style={{ minHeight: 44, padding: '0 16px', borderRadius: 14, border: '2.5px solid #1A1A1A', background: '#FFFFFF', fontFamily: 'inherit', fontWeight: 700 }}>Try again</button>
+      </div>
+    ) : memories.length === 0 ? (
+      <p style={{ margin: 0, padding: 16, background: '#FFFFFF', border: '2.5px dashed #1A1A1A', borderRadius: 20, fontSize: 14 }}>No Peeks yet. Your first one will show up here.</p>
+    ) : (
+    <div style={{display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px"}}>
+      {memories.map((m) => <Memory key={m.id} peek={m} />)}
+    </div>
+    )}
   </div>
 
   {capturing && <AvatarCapture onDone={onPhoto} onCancel={onCancel} />}
 </div>
+</PullToRefresh>
+  )
+}
+
+function Memory({ peek }: { peek: Peek }) {
+  const [back, setBack] = useState<string | null>(null)
+  const [front, setFront] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    photoURL(peek.backPath).then(setBack, () => {})
+    photoURL(peek.frontPath).then(setFront, () => {})
+  }, [peek])
+  const day = peek.createdAt?.toDate().toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) ?? ''
+  const img: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'cover', display: 'block' }
+  return (
+    <Link to="/?tab=memories" aria-label={`Peek from ${day}`} style={{position: "relative", display: "block", height: "116px", borderRadius: "14px", border: "2.5px solid #1A1A1A", background: "#8FD3FF", overflow: "hidden"}}>
+      {back && <img src={back} alt="" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} style={{ ...img, opacity: loaded ? 1 : 0, transition: 'opacity 200ms ease' }} />}
+      {!loaded && <Skeleton w="100%" h="100%" r={0} style={{ position: 'absolute', inset: 0 }} />}
+      <div style={{position: "absolute", top: "6px", left: "6px", width: "30px", height: "40px", borderRadius: "6px", border: "2px solid #1A1A1A", background: "#FFB3CC", overflow: "hidden"}}>{front && <img src={front} alt="" style={img} />}</div>
+      <span style={{position: "absolute", left: "6px", bottom: "6px", padding: "2px 7px", borderRadius: "999px", background: "#FFFFFF", border: "1.5px solid #1A1A1A", fontSize: "11px", fontWeight: "700", color: "#1A1A1A"}}>{day}</span>
+    </Link>
   )
 }

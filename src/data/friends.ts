@@ -19,11 +19,11 @@ export function profileOf(uid: string) {
 /** Called when the signed-in account changes, so one account never sees another's cached reads. */
 export const clearProfileCache = () => profiles.clear()
 
-export const watchIncoming = (me: string, cb: (r: FriendRequest[]) => void) =>
-  onSnapshot(query(collection(db, 'friendRequests'), where('to', '==', me), where('status', '==', 'pending')), (s) => cb(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequest, 'id'>) }))))
+export const watchIncoming = (me: string, cb: (r: FriendRequest[]) => void, onError?: () => void) =>
+  onSnapshot(query(collection(db, 'friendRequests'), where('to', '==', me), where('status', '==', 'pending')), (s) => cb(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequest, 'id'>) }))), onError)
 
-export const watchFriends = (me: string, cb: (f: Friend[]) => void) =>
-  onSnapshot(collection(db, 'users', me, 'friends'), (s) => cb(s.docs.map((d) => ({ uid: d.id, close: !!d.data().close }))))
+export const watchFriends = (me: string, cb: (f: Friend[]) => void, onError?: () => void) =>
+  onSnapshot(collection(db, 'users', me, 'friends'), (s) => cb(s.docs.map((d) => ({ uid: d.id, close: !!d.data().close }))), onError)
 
 /** Requests I sent that are still waiting. A declined one is deleted, so you can ask again. */
 export const watchOutgoing = (me: string, cb: (to: string[]) => void) =>

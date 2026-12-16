@@ -111,6 +111,16 @@ service cloud.firestore {
         && d().audience in ['all', 'close']
         && d().visibleTo == [me()]
         && d().createdAt == request.time;
+
+      // Hearts: doc id is the reactor's uid, so one per person. Only people who can see the Peek.
+      match /reactions/{uid} {
+        function canSee() { return me() in get(doc('peeks/' + peekId)).data.visibleTo; }
+        allow read: if signedIn() && canSee();
+        allow create: if signedIn() && uid == me() && canSee()
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow delete: if signedIn() && uid == me();
+      }
     }
 
     match /friendRequests/{id} {

@@ -250,6 +250,23 @@ describe('peeks', () => {
     await assertSucceeds(getDocs(query(collection(as('u2'), 'peeks'), where('visibleTo', 'array-contains', 'u2'))))
     await assertFails(getDocs(query(collection(as('u3'), 'peeks'), where('authorId', '==', 'u1'))))
   })
+  it('memories query: my own Peeks, still filtered by visibleTo', async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'peeks/p1'), { ...peek('u1', 'p1'), createdAt: new Date() }))
+    await assertSucceeds(getDocs(query(collection(as('u1'), 'peeks'), where('visibleTo', 'array-contains', 'u1'), where('authorId', '==', 'u1'))))
+  })
+  it('hearts: one per viewer, own only, removable', async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'peeks/p1'), { ...peek('u1', 'p1'), visibleTo: ['u1', 'u2'], createdAt: new Date() }))
+    const heart = (uid: string, as_ = uid, extra: object = {}) => setDoc(doc(as(as_), `peeks/p1/reactions/${uid}`), { createdAt: serverTimestamp(), ...extra })
+    await assertSucceeds(heart('u2'))
+    await assertFails(heart('u3')) // can't see the Peek
+    await assertFails(heart('u1', 'u2')) // not as someone else
+    await assertFails(heart('u1', 'u1', { emoji: 'x' })) // no extra fields
+    await assertFails(updateDoc(doc(as('u2'), 'peeks/p1/reactions/u2'), { createdAt: serverTimestamp() })) // no edits
+    await assertSucceeds(getCountFromServer(collection(as('u1'), 'peeks/p1/reactions')))
+    await assertFails(getCountFromServer(collection(as('u3'), 'peeks/p1/reactions')))
+    await assertFails(deleteDoc(doc(as('u1'), 'peeks/p1/reactions/u2')))
+    await assertSucceeds(deleteDoc(doc(as('u2'), 'peeks/p1/reactions/u2')))
+  })
 })
 
 describe('storage: peek photos', () => {
